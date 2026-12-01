@@ -60,6 +60,23 @@ Your callsign must be a licensed amateur callsign.
 
 On the settings page of a radio, use **Download the track** to save its positions as GPX, GeoJSON or CSV.
 
+## Manage the LRRP subscription
+
+With tracking on, the **LRRP subscription** card on the page of the radio shows whether the radio accepted the periodic location request, and when DMRHub last heard a report from it. The states are:
+
+| State | Meaning |
+| --- | --- |
+| Configured | Tracking is on and no request was sent yet. |
+| Pending | The request was sent and the radio has not answered. |
+| Accepted | The radio runs the request and has sent no report yet. A radio without a GPS fix is also accepted, with the reason shown, and reports once it has a fix. |
+| Reporting | Reports come. |
+| Stale | No report or answer for three intervals. |
+| Stopping, Stopped | A stop was sent, and the radio acknowledged it. |
+| Stop failed | The stop was refused or not answered; the radio may still report, and DMRHub stops it again when it reports. |
+| Failed | The radio refused the request or did not answer in a minute. |
+
+The card sends three commands: send or resend the subscription, request one position, and unsubscribe. A radio answers a request that it already runs with a duplicate result, which DMRHub takes as accepted. A radio takes one command at a time, and the next one waits 30 seconds after the last one ended. You can cancel a command that has not ended. A user can send ten commands a minute. The commands need the Locator plugin to run and the radio to have been heard in the last two minutes. Turning tracking off, or removing the radio ID from your account, deletes the stored state.
+
 ## Turn off tracking
 
 On the settings page of the radio, turn off **Position tracking** and click **Save**. DMRHub tells the radio to stop reporting and deletes the positions it kept for that radio.

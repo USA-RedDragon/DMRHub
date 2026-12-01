@@ -19,9 +19,21 @@
 
 package locator
 
+import (
+	"context"
+
+	"github.com/USA-RedDragon/DMRHub/sdk/plugin"
+	pluginv1 "github.com/USA-RedDragon/DMRHub/sdk/plugin/v1"
+)
+
 // Wakes returns how many times the timer of l fired.
 func Wakes(l *Locator) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.wakes
+}
+
+// ServeSeen is Serve that calls seen after it took each message of the hub.
+func ServeSeen(ctx context.Context, conn *plugin.Conn, seen func(*pluginv1.ConnectResponse)) error {
+	return serve(ctx, conn, seen)
 }

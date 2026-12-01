@@ -37,6 +37,8 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/DMRHub/internal/clock"
+	"github.com/USA-RedDragon/DMRHub/internal/locationlink"
+	"github.com/USA-RedDragon/DMRHub/internal/locationstatus"
 	"github.com/USA-RedDragon/DMRHub/sdk/plugin"
 	pluginv1 "github.com/USA-RedDragon/DMRHub/sdk/plugin/v1"
 	"github.com/USA-RedDragon/dmrgo/v2/data"
@@ -70,6 +72,15 @@ const (
 	// stopAgain is how long the Locator waits before it asks a radio that
 	// is not tracked to stop reporting again.
 	stopAgain = 10 * time.Minute
+	// strayAgain is how long the Locator waits before it stops another
+	// request of a tracked radio whose reports keep coming.
+	strayAgain = time.Minute
+	// manualRouteAge is how recently the Locator must have heard a radio
+	// to send it a request of its owner.
+	manualRouteAge = 2 * time.Minute
+	// trackedGrace is how long a request of an owner waits for the news
+	// that its radio is tracked before it fails.
+	trackedGrace = 5 * time.Second
 )
 
 type linkKey struct {
@@ -77,23 +88,41 @@ type linkKey struct {
 }
 
 type link struct {
-	rx    *data.Receiver
-	tx    *data.Sender
-	queue []data.Message
-	slot  uint32
-	cc    enums.ColorCode
-	last  time.Time
-	free  time.Duration
+	rx *data.Receiver
+	tx *data.Sender
+	// txSlot and txCC are the slot and the color code that tx was made
+	// for.
+	txSlot uint32
+	txCC   enums.ColorCode
+	queue  []data.Message
+	slot   uint32
+	cc     enums.ColorCode
+	last   time.Time
+	free   time.Duration
 }
 
-// request is the triggered location request that is open with a radio.
+// request is a location request that is open with a radio, and where it
+// went.
 type request struct {
-	id       []byte
-	service  uint32
-	interval time.Duration
-	sentAt   time.Time
-	slot     uint32
-	cc       enums.ColorCode
+	sub     lrrp.Subscription
+	service uint32
+	slot    uint32
+	cc      enums.ColorCode
+}
+
+// suppressesRenewal reports whether the owner or the Locator stopped the
+// request, or is stopping it, so that nothing renews it.
+func (q *request) suppressesRenewal() bool {
+	if q == nil {
+		return false
+	}
+	switch q.sub.State {
+	case lrrp.SubscriptionStopping, lrrp.SubscriptionStopped, lrrp.SubscriptionStopFailed:
+		return true
+	case lrrp.SubscriptionConfigured, lrrp.SubscriptionPending, lrrp.SubscriptionAccepted, lrrp.SubscriptionReporting,
+		lrrp.SubscriptionStale, lrrp.SubscriptionFailed:
+	}
+	return false
 }
 
 // radio is what the Locator knows of one radio.
@@ -112,6 +141,10 @@ type radio struct {
 	lastPos time.Time
 	retried bool
 	stopped time.Time
+	// strayAt is when the Locator stopped a request of the radio that it
+	// does not keep.
+	strayAt time.Time
+	manual  *manualRequest
 	// registered is the link of an ARS registration that came while the
 	// radio was not tracked, so that tracking it starts the request.
 	registered *linkKey
@@ -121,6 +154,7 @@ type radio struct {
 type Locator struct {
 	send    func(*pluginv1.Burst) error
 	report  func(*pluginv1.Position) error
+	status  func(*pluginv1.LocationStatus) error
 	service uint32
 	clock   clock.Clock
 	epoch   time.Time
@@ -175,11 +209,20 @@ func (l *Locator) Stop() {
 
 // Serve runs a Locator on conn until it ends. Give it to plugin.Run.
 func Serve(ctx context.Context, conn *plugin.Conn) error {
+	return serve(ctx, conn, nil)
+}
+
+// serve is Serve that calls seen, if it is not nil, after it took each
+// message of the hub.
+func serve(ctx context.Context, conn *plugin.Conn, seen func(*pluginv1.ConnectResponse)) error {
 	ranges := conn.Ranges()
 	if len(ranges) == 0 {
 		return errNoIDs
 	}
 	l := newOn(clock.FromContext(ctx), conn.Send, conn.SendPosition, ranges[0].GetFirst())
+	if conn.Has(pluginv1.Feature_FEATURE_LOCATION_SUBSCRIPTIONS) {
+		l.OnStatus(func(s *pluginv1.LocationStatus) error { return conn.SendLocationStatus(locationlink.Grant{}, s) })
+	}
 	defer l.Stop()
 	if err := conn.SubscribeTracking(true); err != nil {
 		return fmt.Errorf("cannot subscribe to tracking: %w", err)
@@ -198,6 +241,10 @@ func Serve(ctx context.Context, conn *plugin.Conn) error {
 			l.SetTracking(msg.Tracking)
 		case *pluginv1.ConnectResponse_Heard:
 			l.Heard(msg.Heard)
+		case *pluginv1.ConnectResponse_LocationCommand:
+			l.Command(msg.LocationCommand)
+		case *pluginv1.ConnectResponse_LocationStatus:
+			l.Restore(msg.LocationStatus)
 		case *pluginv1.ConnectResponse_Refusal:
 			slog.Warn("Locator: the hub refused a burst", "stream", msg.Refusal.GetStreamId(), "reason", msg.Refusal.GetReason())
 		case *pluginv1.ConnectResponse_Ranges:
@@ -207,6 +254,9 @@ func Serve(ctx context.Context, conn *plugin.Conn) error {
 		case *pluginv1.ConnectResponse_Welcome:
 		default:
 			slog.Debug("Locator: ignoring a message it does not know", "message", m)
+		}
+		if seen != nil {
+			seen(m)
 		}
 	}
 }
@@ -274,13 +324,8 @@ func (l *Locator) SetTracking(t *pluginv1.Tracking) {
 func (l *Locator) track(t *pluginv1.Tracking) {
 	r := l.radio(t.GetRadio())
 	interval := time.Duration(t.GetIntervalSeconds()) * time.Second
-	changed := r.tracked && r.interval != interval
 	r.tracked, r.interval = true, interval
-	if changed && r.req != nil {
-		k, ln := l.requestLink(t.GetRadio(), r)
-		l.stopTracking(k, ln, r)
-		l.startTracking(k, ln, r)
-	}
+	l.applyInterval(t.GetRadio(), r)
 	if r.registered != nil {
 		k := *r.registered
 		r.registered = nil
@@ -290,8 +335,20 @@ func (l *Locator) track(t *pluginv1.Tracking) {
 	}
 }
 
+// applyInterval replaces the open request of the radio r with one of the
+// interval that its owner set, unless the request is stopping or stopped,
+// or a command of the owner works on it: settle tries again when that ends.
+func (l *Locator) applyInterval(id uint32, r *radio) {
+	if !r.tracked || r.req == nil || r.req.suppressesRenewal() || r.manual.periodicInFlight() || r.req.sub.Interval == r.interval {
+		return
+	}
+	k, ln := l.requestLink(id, r)
+	l.restartTracking(k, ln, r)
+}
+
 func (l *Locator) untrack(id uint32, r *radio) {
 	r.tracked = false
+	r.manual = nil
 	if r.req != nil {
 		k, ln := l.requestLink(id, r)
 		l.stopTracking(k, ln, r)
@@ -415,8 +472,10 @@ func (l *Locator) deliver(k linkKey, ln *link, m *data.Message) {
 	}
 	f, err := l.dec.Decode(&m.Header, m.Payload)
 	r := l.radio(k.radio)
+	pos, posErr := positionOf(&f, k, ln)
 	if f.RequestIDLength > 0 {
-		l.learnRequest(k, ln, r, f.RequestID[:f.RequestIDLength])
+		l.learnRequest(k, ln, r, &f)
+		l.observe(k, r, &f, err == nil && posErr == nil)
 	}
 	if err != nil {
 		if !errors.Is(err, location.ErrNoFix) && !errors.Is(err, location.ErrNoPosition) {
@@ -424,11 +483,7 @@ func (l *Locator) deliver(k linkKey, ln *link, m *data.Message) {
 		}
 		return
 	}
-	if !r.tracked {
-		return
-	}
-	pos, err := positionOf(&f, k, ln)
-	if err != nil {
+	if !r.tracked || posErr != nil {
 		return
 	}
 	r.lastPos, r.retried = l.clock.Now(), false
@@ -437,22 +492,45 @@ func (l *Locator) deliver(k linkKey, ln *link, m *data.Message) {
 	}
 }
 
-// learnRequest notes the request id that a report of the radio r answers.
-// A tracked radio's request is then known even after a restart; a radio
-// that is not tracked is asked to stop.
-func (l *Locator) learnRequest(k linkKey, ln *link, r *radio, id []byte) {
-	if r.tracked {
-		if r.req == nil {
-			r.req = &request{id: append([]byte(nil), id...), service: k.service, interval: r.interval, sentAt: l.clock.Now(), slot: ln.slot, cc: ln.cc}
+// learnRequest notes the request that a report or answer of the radio r
+// belongs to. A tracked radio's request is then known even after a
+// restart; a radio that is not tracked is asked to stop; and a tracked
+// radio that keeps reporting a request that the Locator does not hold, such
+// as one whose stop was lost, is asked to stop it too.
+func (l *Locator) learnRequest(k linkKey, ln *link, r *radio, f *location.Fix) {
+	id := f.RequestID[:f.RequestIDLength]
+	switch f.Document {
+	case lrrp.DocumentTriggeredAnswer, lrrp.DocumentTriggeredReport, lrrp.DocumentImmediateReport:
+	case lrrp.DocumentImmediateRequest, lrrp.DocumentTriggeredRequest, lrrp.DocumentStopRequest, lrrp.DocumentStopAnswer,
+		lrrp.DocumentUnsolicitedReport, lrrp.DocumentProtocolRequest, lrrp.DocumentProtocolReport:
+		return
+	default:
+		return
+	}
+	if !r.tracked {
+		if l.clock.Since(r.stopped) < stopAgain {
+			return
+		}
+		r.stopped = l.clock.Now()
+		slog.Info("Locator: asking a radio that is not tracked to stop reporting", "radio", k.radio)
+		l.sendStop(k, ln, id)
+		return
+	}
+	if f.Document == lrrp.DocumentImmediateReport || r.manual.ownsRequest(id) {
+		return
+	}
+	if r.req == nil {
+		q := &request{service: k.service, slot: ln.slot, cc: ln.cc}
+		if q.sub.Start(id, r.interval, locationstatus.At(l.clock.Now())) == nil {
+			r.req = q
 		}
 		return
 	}
-	if l.clock.Since(r.stopped) < stopAgain {
-		return
+	if f.Document == lrrp.DocumentTriggeredReport && !r.req.sub.Matches(id) && l.clock.Since(r.strayAt) >= strayAgain {
+		r.strayAt = l.clock.Now()
+		slog.Info("Locator: asking a radio to stop a request that it does not hold", "radio", k.radio)
+		l.sendStop(k, ln, id)
 	}
-	r.stopped = l.clock.Now()
-	slog.Info("Locator: asking a radio that is not tracked to stop reporting", "radio", k.radio)
-	l.sendStop(k, ln, id)
 }
 
 func (l *Locator) registration(k linkKey, ln *link, payload []byte) {
@@ -475,57 +553,111 @@ func (l *Locator) registration(k linkKey, ln *link, payload []byte) {
 		}
 		l.queue(k, ln, ip.PortARS, buf)
 		r.registered = nil
-		if r.tracked {
-			l.startTracking(k, ln, r)
-		} else {
+		switch {
+		case !r.tracked:
 			r.registered = &k
+		case r.manual.periodicInFlight(), r.req.suppressesRenewal():
+		case r.req == nil || r.req.service != k.service:
+			l.startTracking(k, ln, r)
+		default:
+			l.resendTracking(k, ln, r)
 		}
 	case ars.TypeDeviceDeregistration:
 		r.registered = nil
-		l.stopTracking(k, ln, r)
+		if r.req != nil && !r.req.suppressesRenewal() {
+			l.stopTracking(k, ln, r)
+			l.publish(&pluginv1.LocationStatus{Radio: k.radio, State: lrrp.SubscriptionConfigured.String()})
+		}
 	}
 }
 
+// startTracking opens a new triggered request with the radio r, with an ID
+// that no request of the Locator had.
 func (l *Locator) startTracking(k linkKey, ln *link, r *radio) {
-	l.reqID++
-	var rid [4]byte
-	binary.BigEndian.PutUint32(rid[:], l.reqID)
-	l.lrrp = lrrp.Message{Document: lrrp.DocumentTriggeredRequest}
-	q := &l.lrrp.Request
-	q.RequestID, q.HasRequestID = rid[:], true
-	q.Periodic = true
-	q.Interval, q.HasInterval = uint32(r.interval/time.Second), true //nolint:gosec // at most an hour
-	q.AccuracyAndTime, q.Speed, q.Direction = true, true, true
-	buf, err := l.lrrp.AppendBinary(nil)
-	if err != nil {
-		slog.Error("Locator: cannot build an LRRP request", "error", err)
+	q := &request{service: k.service, slot: ln.slot, cc: ln.cc}
+	id := l.nextID()
+	if err := q.sub.Start(id[:], r.interval, locationstatus.At(l.clock.Now())); err != nil {
+		slog.Error("Locator: cannot start an LRRP request", "error", err)
 		return
 	}
-	l.queue(k, ln, ip.PortLRRP, buf)
-	r.req = &request{id: rid[:], service: k.service, interval: r.interval, sentAt: l.clock.Now(), slot: ln.slot, cc: ln.cc}
+	r.req, r.lastPos = q, time.Time{}
+	l.sendTriggered(k, ln, &q.sub)
+	l.publishRequest(k.radio, q)
 }
 
+// resendTracking sends the open triggered request of the radio r again with
+// its ID, as the radio may not have it. A radio that holds it answers with
+// a duplicate result, which counts as accepted.
+func (l *Locator) resendTracking(k linkKey, ln *link, r *radio) {
+	q := r.req
+	if !q.sub.Resend(locationstatus.At(l.clock.Now())) {
+		return
+	}
+	q.service, q.slot, q.cc = k.service, ln.slot, ln.cc
+	l.sendTriggered(k, ln, &q.sub)
+	l.publishRequest(k.radio, q)
+}
+
+// restartTracking stops the open request of the radio r and opens a new one
+// with a new ID, so that the stop and the new request never share an ID.
+func (l *Locator) restartTracking(k linkKey, ln *link, r *radio) {
+	l.sendStop(k, ln, r.req.sub.RequestID())
+	l.startTracking(k, ln, r)
+}
+
+// stopTracking stops the open request of the radio r, unless it is stopped,
+// and forgets it.
 func (l *Locator) stopTracking(k linkKey, ln *link, r *radio) {
 	if r.req == nil {
 		return
 	}
-	l.sendStop(k, ln, r.req.id)
+	if r.req.sub.State != lrrp.SubscriptionStopped {
+		l.sendStop(k, ln, r.req.sub.RequestID())
+	}
 	r.req = nil
 }
 
+func (l *Locator) nextID() [4]byte {
+	l.reqID++
+	var id [4]byte
+	binary.BigEndian.PutUint32(id[:], l.reqID)
+	return id
+}
+
+func (l *Locator) sendTriggered(k linkKey, ln *link, sub *lrrp.Subscription) {
+	seconds := uint32(max(sub.Interval, time.Second) / time.Second) //nolint:gosec // at most a day
+	if err := l.lrrp.SetTriggeredRequest(sub.RequestID(), seconds); err != nil {
+		slog.Error("Locator: cannot build an LRRP request", "error", err)
+		return
+	}
+	l.queueLRRP(k, ln)
+}
+
+func (l *Locator) sendImmediate(k linkKey, ln *link, id []byte) {
+	if err := l.lrrp.SetImmediateRequest(id); err != nil {
+		slog.Error("Locator: cannot build an LRRP request", "error", err)
+		return
+	}
+	l.queueLRRP(k, ln)
+}
+
 func (l *Locator) sendStop(k linkKey, ln *link, id []byte) {
-	l.lrrp = lrrp.Message{Document: lrrp.DocumentStopRequest}
-	l.lrrp.Request.RequestID, l.lrrp.Request.HasRequestID = id, true
+	if err := l.lrrp.SetStopRequest(id); err != nil {
+		slog.Error("Locator: cannot build an LRRP stop request", "error", err)
+		return
+	}
+	l.queueLRRP(k, ln)
+}
+
+func (l *Locator) queueLRRP(k linkKey, ln *link) {
 	buf, err := l.lrrp.AppendBinary(nil)
 	if err != nil {
-		slog.Error("Locator: cannot build an LRRP stop request", "error", err)
+		slog.Error("Locator: cannot encode an LRRP request", "error", err)
 		return
 	}
 	l.queue(k, ln, ip.PortLRRP, buf)
 }
 
-// requestLink returns the link of the open request of the radio r, on the
-// slot and color code where the request went.
 func (l *Locator) requestLink(id uint32, r *radio) (linkKey, *link) {
 	k := linkKey{radio: id, service: r.req.service}
 	if ln, ok := l.links[k]; ok {
@@ -570,7 +702,7 @@ func (l *Locator) queue(k linkKey, ln *link, port ip.Port, payload []byte) {
 }
 
 func (l *Locator) pump(k linkKey, ln *link, now time.Duration) {
-	if ln.tx == nil {
+	if ln.tx == nil || (ln.tx.State() == data.SenderIdle && now >= ln.free && len(ln.queue) > 0 && (ln.txSlot != ln.slot || ln.txCC != ln.cc)) {
 		slot := enums.Slot1
 		if ln.slot == 2 {
 			slot = enums.Slot2
@@ -580,7 +712,7 @@ func (l *Locator) pump(k linkKey, ln *link, now time.Duration) {
 			slog.Error("Locator: cannot make a data sender", "error", err)
 			return
 		}
-		ln.tx = tx
+		ln.tx, ln.txSlot, ln.txCC = tx, ln.slot, ln.cc
 	}
 	if ln.tx.State() == data.SenderIdle && len(ln.queue) > 0 && now >= ln.free {
 		m := ln.queue[0]
@@ -605,15 +737,15 @@ func (l *Locator) pump(k linkKey, ln *link, now time.Duration) {
 // sent data to, else from the Locator's first ID.
 func (l *Locator) askHeard() {
 	for id, r := range l.radios {
-		if !r.tracked || r.retried || r.heard.IsZero() || l.clock.Since(r.heard) > heardExpiry || (r.req == nil && (l.busy(id) || l.clock.Since(r.firstHeard) < heardGrace)) {
+		if !r.tracked || r.retried || r.req.suppressesRenewal() || r.manual.periodicInFlight() || r.heard.IsZero() || l.clock.Since(r.heard) > heardExpiry || (r.req == nil && (l.busy(id) || l.clock.Since(r.firstHeard) < heardGrace)) {
 			continue
 		}
 		if r.req != nil {
-			interval := min(max(r.req.interval, time.Second), maxInterval)
-			if !r.heard.After(r.req.sentAt.Add(interval)) {
+			interval := min(max(r.req.sub.Interval, time.Second), maxInterval)
+			if !r.heard.After(locationstatus.Wall(r.req.sub.SentAt).Add(interval)) {
 				continue
 			}
-			last := r.req.sentAt
+			last := locationstatus.Wall(r.req.sub.SentAt)
 			if r.lastPos.After(last) {
 				last = r.lastPos
 			}
@@ -640,8 +772,11 @@ func (l *Locator) askHeard() {
 		ln.slot, ln.cc, ln.last = r.slot, r.cc, l.clock.Now()
 		r.retried = true
 		slog.Info("Locator: asking a tracked radio for its position", "radio", id)
-		l.stopTracking(k, ln, r)
-		l.startTracking(k, ln, r)
+		if r.req == nil {
+			l.startTracking(k, ln, r)
+		} else {
+			l.restartTracking(k, ln, r)
+		}
 	}
 }
 
@@ -701,6 +836,7 @@ func (l *Locator) expire() {
 	now := l.now()
 	if l.clock.Since(l.checked) >= recheckEvery {
 		l.checked = l.clock.Now()
+		l.settle()
 		l.askHeard()
 	}
 	for k, ln := range l.links {
@@ -769,6 +905,14 @@ func (l *Locator) next(now time.Duration) (time.Duration, bool) {
 	if t, due := l.askAt(); due {
 		soon(later(t, l.checked.Add(recheckEvery)).Sub(l.epoch))
 	}
+	for _, r := range l.radios {
+		if m := r.manual; m != nil && !m.done {
+			soon(later(l.clock.Now(), l.checked.Add(recheckEvery)).Sub(l.epoch))
+		}
+		if q := r.req; q != nil && (q.sub.State == lrrp.SubscriptionPending || q.sub.State == lrrp.SubscriptionStopping) {
+			soon(later(locationstatus.Wall(q.sub.SentAt).Add(locationstatus.AnswerWait), l.checked.Add(recheckEvery)).Sub(l.epoch))
+		}
+	}
 	return at, ok
 }
 
@@ -777,18 +921,18 @@ func (l *Locator) askAt() (time.Time, bool) {
 	ok := false
 	now := l.clock.Now()
 	for id, r := range l.radios {
-		if !r.tracked || r.retried || r.heard.IsZero() {
+		if !r.tracked || r.retried || r.req.suppressesRenewal() || r.manual.periodicInFlight() || r.heard.IsZero() {
 			continue
 		}
 		t := now
 		if r.req == nil {
 			t = later(later(t, l.settled(id)), r.firstHeard.Add(heardGrace))
 		} else {
-			interval := min(max(r.req.interval, time.Second), maxInterval)
-			if !r.heard.After(r.req.sentAt.Add(interval)) {
+			interval := min(max(r.req.sub.Interval, time.Second), maxInterval)
+			if !r.heard.After(locationstatus.Wall(r.req.sub.SentAt).Add(interval)) {
 				continue
 			}
-			last := later(r.req.sentAt, r.lastPos)
+			last := later(locationstatus.Wall(r.req.sub.SentAt), r.lastPos)
 			t = later(t, last.Add(interval*silentAfter))
 		}
 		if t.Sub(r.heard) > heardExpiry {

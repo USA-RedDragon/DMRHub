@@ -213,6 +213,7 @@ func answers(t *testing.T, bursts []*pluginv1.Burst) []answer {
 			case ip.PortLRRP:
 				var m lrrp.Message
 				require.NoError(t, lrrp.DecodeMessageInto(&m, d.Payload))
+				m.Request.RequestID = append([]byte(nil), m.Request.RequestID...)
 				a.lrrp = &m
 			}
 			got = append(got, a)

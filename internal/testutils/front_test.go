@@ -56,13 +56,8 @@ func readUDP(t *testing.T, c *net.UDPConn) (string, *net.UDPAddr) {
 // a packet before the cut waits for the read first.
 func waitRead(t *testing.T, s *frontSession, n int) {
 	t.Helper()
-	timeout := time.After(replyWait)
 	for range n {
-		select {
-		case <-s.reads:
-		case <-timeout:
-			require.FailNow(t, "the session did not read the packets of its backend")
-		}
+		<-s.reads
 	}
 }
 

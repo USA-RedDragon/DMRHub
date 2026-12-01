@@ -111,5 +111,6 @@ func migrations(db *gorm.DB, cfg *config.Config) []*gormigrate.Migration {
 		add_totp_secret_migration_202611020300(db, cfg),
 		add_prompt_voice_migration_202611030000(db, cfg),
 		add_talkgroup_no_listen_migration_202611032200(db, cfg),
+		add_location_subscriptions_migration_202612010100(db, cfg),
 	}
 }

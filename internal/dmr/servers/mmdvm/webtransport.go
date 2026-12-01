@@ -146,7 +146,7 @@ func listenWebTransport(bind string, port int, certs *wtcert.Source, secret []by
 	h3 := &http3.Server{
 		Handler:    mux,
 		TLSConfig:  http3.ConfigureTLSConfig(&tls.Config{GetCertificate: certs.GetCertificate, MinVersion: tls.VersionTLS13}),
-		QUICConfig: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, InitialPacketSize: 1200},
+		QUICConfig: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true, InitialPacketSize: 1200},
 	}
 	h3.ConnContext = func(ctx context.Context, c *quic.Conn) context.Context {
 		return context.WithValue(ctx, quicConnKey{}, c)

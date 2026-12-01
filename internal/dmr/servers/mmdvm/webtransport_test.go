@@ -112,7 +112,7 @@ func dialFrom(t *testing.T, s *Server, cfg *config.Config, origin string) (int, 
 			return errors.New("the certificate has no published hash")
 		},
 	}
-	d := &webtransport.Transport{TLSClientConfig: tlsConf, QUICConfig: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true}}
+	d := &webtransport.Transport{TLSClientConfig: tlsConf, QUICConfig: &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true}}
 	t.Cleanup(func() { _ = d.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), answerWait)
 	defer cancel()

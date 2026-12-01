@@ -161,7 +161,7 @@ func NewWebTransportPeer(id uint32, password string) (*WebTransportPeer, error) 
 func (p *WebTransportPeer) dial(ctx context.Context) (*webtransport.Session, error) {
 	d := &webtransport.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // a test client of a test hub
-		QUICConfig:      &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true},
+		QUICConfig:      &quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true},
 	}
 	rsp, sess, err := d.Dial(ctx, "https://"+p.addr+wtcert.Path+"?anchor=1", nil)
 	if err != nil {

@@ -20,6 +20,7 @@
 package testutils
 
 import (
+	"bytes"
 	"errors"
 	"net"
 	"slices"
@@ -83,6 +84,9 @@ type frontSession struct {
 	// the new backend, or zero when it did not tell, once cutSet closes.
 	cut    time.Time
 	cutSet chan struct{}
+	// reads gets a value for each packet that the session read from its
+	// socket, before it decides whether to pass the packet on.
+	reads chan struct{}
 }
 
 // NewUDPFront starts a UDPFront on a port of the loopback with no backend.
@@ -308,7 +312,7 @@ func (f *UDPFront) sessionFor(client *net.UDPAddr) (*frontSession, *frontSession
 		f.move(client.String(), s)
 		old, after = s, s.done
 	}
-	s = &frontSession{client: client, up: up, backend: b, done: make(chan struct{}), after: after}
+	s = &frontSession{client: client, up: up, backend: b, done: make(chan struct{}), reads: make(chan struct{}, 64), after: after}
 	b.sessions++
 	f.sessions[client.String()] = s
 	f.wg.Add(1)
@@ -348,10 +352,32 @@ func (f *UDPFront) passes(s *frontSession, at time.Time, stamped bool) bool {
 	return !stamped || s.cut.IsZero() || at.Before(s.cut)
 }
 
+type frontPacket struct {
+	b       []byte
+	from    *net.UDPAddr
+	at      time.Time
+	stamped bool
+}
+
+// back reads what arrives at the socket of s as soon as it comes, so that
+// the kernel stamp of a packet is never later than the read of it, and
+// hands each packet to handle in order. handle may wait for the cut of s,
+// which does not hold up the read.
 func (f *UDPFront) back(s *frontSession) {
 	defer f.wg.Done()
 	defer close(s.done)
-	marker := f.marker.LocalAddr().String()
+	in := make(chan frontPacket, 1024)
+	handled := make(chan struct{})
+	go func() {
+		defer close(handled)
+		for p := range in {
+			f.handle(s, p)
+		}
+	}()
+	defer func() {
+		close(in)
+		<-handled
+	}()
 	buf := make([]byte, 65535)
 	oob := make([]byte, stampOOBLen)
 	for {
@@ -362,21 +388,29 @@ func (f *UDPFront) back(s *frontSession) {
 			}
 			continue
 		}
-		if s.after != nil {
-			<-s.after
-			s.after = nil
+		select {
+		case s.reads <- struct{}{}:
+		default:
 		}
-		f.mu.Lock()
-		switch from.String() {
-		case marker:
-			delete(f.moving, s)
-			_ = s.up.Close()
-		case s.backend.addr.String():
-			if f.passes(s, at, stamped) {
-				_, _ = f.conn.WriteToUDP(buf[:n], s.client)
-			}
+		in <- frontPacket{b: bytes.Clone(buf[:n]), from: from, at: at, stamped: stamped}
+	}
+}
+
+func (f *UDPFront) handle(s *frontSession, p frontPacket) {
+	if s.after != nil {
+		<-s.after
+		s.after = nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch p.from.String() {
+	case f.marker.LocalAddr().String():
+		delete(f.moving, s)
+		_ = s.up.Close()
+	case s.backend.addr.String():
+		if f.passes(s, p.at, p.stamped) {
+			_, _ = f.conn.WriteToUDP(p.b, s.client)
 		}
-		f.mu.Unlock()
 	}
 }
 

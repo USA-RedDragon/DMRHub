@@ -50,6 +50,22 @@ func readUDP(t *testing.T, c *net.UDPConn) (string, *net.UDPAddr) {
 	return string(buf[:n]), from
 }
 
+// waitRead waits until s read n packets from its backend. The kernel
+// stamps a packet when it queues it on the socket, which can be later than
+// a packet that the test sends after it, so a test that needs the stamp of
+// a packet before the cut waits for the read first.
+func waitRead(t *testing.T, s *frontSession, n int) {
+	t.Helper()
+	timeout := time.After(replyWait)
+	for range n {
+		select {
+		case <-s.reads:
+		case <-timeout:
+			require.FailNow(t, "the session did not read the packets of its backend")
+		}
+	}
+}
+
 // TestUDPFrontPassesOnWhatAMovedSessionReceived moves the session of a
 // client while the front holds what the draining backend sent it and has
 // not passed on yet, as when the front is slow under load. The client gets
@@ -84,6 +100,7 @@ func TestUDPFrontPassesOnWhatAMovedSessionReceived(t *testing.T) {
 	require.NotNil(t, old)
 	_, err = oldBackend.WriteToUDP([]byte("before"), oldUp)
 	require.NoError(t, err)
+	waitRead(t, old, len(want)-1)
 	f.forward(moved, old, []byte("move"))
 	f.endMove(old)
 	_, newUp := readUDP(t, newBackend)
@@ -136,6 +153,7 @@ func TestUDPFrontDropsWhatTheOldBackendSentAfterTheMove(t *testing.T) {
 	require.NotNil(t, old)
 	_, err = oldBackend.WriteToUDP([]byte("before"), oldUp)
 	require.NoError(t, err)
+	waitRead(t, old, 1)
 	f.forward(moved, old, []byte("move"))
 	require.NoError(t, newBackend.SetReadDeadline(time.Now().Add(replyWait)))
 	buf := make([]byte, 64)

@@ -13,8 +13,9 @@ linters:
       - .*_configulator\.go$
       - internal/http/frontend/node_modules
     rules:
-      # The plugin SDK is MIT, and its files have the MIT header.
-      - path: ^sdk/
+      # The plugin SDK is MIT, and its files have the MIT header, as has the
+      # key that it takes from internal/locationlink.
+      - path: ^(sdk|internal/locationlink)/
         linters:
           - goheader
       - path: _test\.go

@@ -44,6 +44,11 @@ message ConnectRequest {
     // A request that the hub answers with an Answer of the same id. The
     // hub ignores a request whose feature its Welcome does not list.
     Request request = 6;
+    // The state of a triggered or manual location request, from the
+    // built-in Locator only. The hub ignores it from any other plugin and
+    // from a plugin whose Welcome does not list
+    // FEATURE_LOCATION_SUBSCRIPTIONS.
+    LocationStatus location_status = 7;
   }
 }
 
@@ -259,6 +264,13 @@ message ConnectResponse {
     // An APRS message to one of the addresses that the plugin subscribed
     // to.
     APRSMessage aprs = 14;
+    // A manual location request of an owner, for the built-in Locator
+    // only, after a Subscribe with tracking.
+    LocationCommand location_command = 15;
+    // The stored state of the triggered request of a radio, for the
+    // built-in Locator only, sent after a Subscribe with tracking so that
+    // it can reuse the request ID.
+    LocationStatus location_status = 16;
   }
 }
 
@@ -289,6 +301,9 @@ enum Feature {
   FEATURE_EMAIL = 10;
   // PlayPrompt, and SendText with reply_to.
   FEATURE_PROMPT = 11;
+  // LocationCommand and LocationStatus. Only the built-in Locator is
+  // welcomed with it.
+  FEATURE_LOCATION_SUBSCRIPTIONS = 12;
 }
 
 // Request is a request of a plugin that the hub answers with an Answer.
@@ -605,6 +620,58 @@ message Draining {}
 // Tracked is all the radios whose owners turned position tracking on.
 message Tracked {
   repeated Tracking radios = 1;
+}
+
+// LocationCommand is a manual LRRP operation that the owner of a radio
+// asked for, which the hub sends to the built-in Locator.
+message LocationCommand {
+  // The radio ID.
+  uint32 radio = 1;
+  // The ID of the command, which the LocationStatus with its outcome
+  // carries.
+  string id = 2;
+  // What to do: "subscribe" sends the triggered request again, "once"
+  // asks for one position, and "unsubscribe" stops the triggered request.
+  string action = 3;
+  // When the command stops being valid, in milliseconds since the epoch.
+  int64 expires_at = 4;
+}
+
+// LocationStatus is what the built-in Locator knows of the triggered
+// request of a radio, or the outcome of a manual command when command_id
+// is set. The hub stores the last one of each radio and sends it back after
+// a Subscribe with tracking, so that the Locator keeps the request ID.
+message LocationStatus {
+  // The radio ID.
+  uint32 radio = 1;
+  // The request ID, in the octets that the radio echoes.
+  bytes request_id = 2;
+  // The ID of the Locator that sent the request.
+  uint32 service = 3;
+  // The period of the request, in seconds.
+  uint32 interval_seconds = 4;
+  // The timeslot of the request, 1 or 2.
+  uint32 slot = 5;
+  // The color code of the request.
+  uint32 color_code = 6;
+  // The state: configured, pending, accepted, reporting, stopping,
+  // stopped, stop_failed or failed for a triggered request, and
+  // pending, accepted, reported, stopped or failed for a command.
+  string state = 7;
+  // When the request was sent last, in milliseconds since the epoch, or 0.
+  int64 sent_at = 8;
+  // When the radio accepted the request last, or 0.
+  int64 acknowledged_at = 9;
+  // When the radio reported last, or 0.
+  int64 reported_at = 10;
+  // Text for the owner about the state, such as the result of a refusal.
+  string detail = 11;
+  // The ID of the LocationCommand that this is the outcome of. It is
+  // empty for the state of a triggered request.
+  string command_id = 12;
+  // The LRRP result code of the last answer that was not a success, when
+  // the Locator has one.
+  optional uint32 result = 13;
 }
 
 // Tracking is the position tracking of one radio.

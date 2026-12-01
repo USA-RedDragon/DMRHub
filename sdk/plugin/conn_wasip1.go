@@ -17,6 +17,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/USA-RedDragon/DMRHub/internal/locationlink"
 	pluginv1 "github.com/USA-RedDragon/DMRHub/sdk/plugin/v1"
 )
 
@@ -113,6 +114,15 @@ func (c *Conn) Request(ctx context.Context, r *pluginv1.Request) (*pluginv1.Answ
 // the plugin's IDs. It is safe to call from several goroutines.
 func (c *Conn) SendPosition(p *pluginv1.Position) error {
 	return c.s.send(&pluginv1.ConnectRequest{Message: &pluginv1.ConnectRequest_Position{Position: p}})
+}
+
+// SendLocationStatus sends the state of an LRRP request to the hub. Only the
+// location server that comes with DMRHub may use it: the key is of a type
+// that code outside DMRHub cannot name, and the hub lists
+// FEATURE_LOCATION_SUBSCRIPTIONS in the Welcome of that plugin only and
+// ignores the message from any other plugin.
+func (c *Conn) SendLocationStatus(_ locationlink.Grant, s *pluginv1.LocationStatus) error {
+	return c.s.send(&pluginv1.ConnectRequest{Message: &pluginv1.ConnectRequest_LocationStatus{LocationStatus: s}})
 }
 
 // Dial connects to address, as host:port, over TCP. A plugin inside

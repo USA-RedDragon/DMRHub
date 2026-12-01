@@ -83,6 +83,8 @@ var lites = map[protoreflect.FullName]func() lite{
 	"dmrhub.plugin.v1.APRSSend":        func() lite { return &pluginv1.APRSSend{} },
 	"dmrhub.plugin.v1.SendEmail":       func() lite { return &pluginv1.SendEmail{} },
 	"dmrhub.plugin.v1.APRSMessage":     func() lite { return &pluginv1.APRSMessage{} },
+	"dmrhub.plugin.v1.LocationCommand": func() lite { return &pluginv1.LocationCommand{} },
+	"dmrhub.plugin.v1.LocationStatus":  func() lite { return &pluginv1.LocationStatus{} },
 }
 
 func messages(t testing.TB) []protoreflect.MessageDescriptor {

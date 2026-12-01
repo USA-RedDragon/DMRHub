@@ -29,6 +29,7 @@ import (
 	"github.com/USA-RedDragon/DMRHub/internal/db/models"
 	"github.com/USA-RedDragon/DMRHub/internal/dmr/dmrconst"
 	"github.com/USA-RedDragon/DMRHub/internal/dmr/hub"
+	"github.com/USA-RedDragon/DMRHub/internal/dmr/lookup"
 	"github.com/USA-RedDragon/DMRHub/internal/plugins"
 	"github.com/USA-RedDragon/DMRHub/internal/pubsub"
 	"github.com/USA-RedDragon/DMRHub/internal/testutils"
@@ -112,6 +113,7 @@ func dataCall(t *testing.T, src, dst, repeater uint, port ip.Port, payload []byt
 func locatorHub(t *testing.T) (*hub.Hub, *gorm.DB, *hub.ServerHandle) {
 	t.Helper()
 	h, database, ps, srv := lastSeenHubWithPubSub(t)
+	t.Cleanup(h.HoldLookupWaits())
 	listener := testutils.StartPlugins(t, database, ps, h, func(r *plugins.Registry) { h.SetPlugins(r) }, nil)
 	listener.Run(t, "Location", []models.PluginRange{{First: 5050, Last: 5059}}, locator.Serve)
 	return h, database, srv
@@ -140,6 +142,19 @@ func nextOr(srv *hub.ServerHandle, changed <-chan struct{}, d time.Duration) (rp
 func TestDataToTheLocationServerIsAnsweredOnItsRepeater(t *testing.T) {
 	t.Parallel()
 	h, _, srv := locatorHub(t)
+	runLocatorReport(t, h, srv)
+}
+
+func TestDataToTheLocationServerIsAnsweredWhileTheDatabaseIsSlow(t *testing.T) {
+	t.Parallel()
+	h, database, srv := locatorHub(t)
+	slow := slowDownBy(t, database, lookup.Wait+100*time.Millisecond)
+	slow.on.Store(true)
+	runLocatorReport(t, h, srv)
+}
+
+func runLocatorReport(t *testing.T, h *hub.Hub, srv *hub.ServerHandle) {
+	t.Helper()
 
 	for _, p := range confirmedReport(t, 1000002, 5057, 100003) {
 		h.RoutePacket(context.Background(), p, models.RepeaterTypeMMDVM)

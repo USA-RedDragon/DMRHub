@@ -270,7 +270,7 @@ func (s *Service) Connect(stream pluginv1.PluginService_ConnectServer) error {
 		return err
 	}
 	out := make(chan *pluginv1.ConnectResponse, sendQueue)
-	out <- &pluginv1.ConnectResponse{Message: &pluginv1.ConnectResponse_Welcome{Welcome: &pluginv1.Welcome{Name: p.Name, Ranges: rangesOf(&p), Features: s.features()}}}
+	out <- &pluginv1.ConnectResponse{Message: &pluginv1.ConnectResponse_Welcome{Welcome: &pluginv1.Welcome{Name: p.Name, Ranges: rangesOf(&p), Features: s.features(&p)}}}
 	send := func(m *pluginv1.ConnectResponse) {
 		select {
 		case out <- m:
@@ -344,7 +344,20 @@ func (s *Service) Connect(stream pluginv1.PluginService_ConnectServer) error {
 		subscribe: make(chan *pluginv1.Subscribe, 1), positions: make(chan *pluginv1.Position, sendQueue), heardOn: map[uint32]uint{}, sentFrom: map[uint32]uint{},
 	}
 	var work sync.WaitGroup
+	if isLocator(&p) {
+		w.location = newLocationSync(w)
+	}
 	work.Go(func() { w.watch(ctx) })
+	if w.location != nil {
+		work.Go(func() {
+			w.location.run(ctx, func(m *pluginv1.ConnectResponse) {
+				select {
+				case out <- m:
+				case <-ctx.Done():
+				}
+			})
+		})
+	}
 	q := newRequester(s, &p, func(m *pluginv1.ConnectResponse) {
 		select {
 		case out <- m:
@@ -401,6 +414,11 @@ func (s *Service) receive(ctx context.Context, cancel context.CancelCauseFunc, s
 		case *pluginv1.ConnectRequest_Hello:
 			s.hello(p, m.Hello)
 			continue
+		case *pluginv1.ConnectRequest_LocationStatus:
+			if w.location != nil {
+				w.location.fromPlugin(m.LocationStatus)
+			}
+			continue
 		}
 		b := msg.GetBurst()
 		if b == nil {
@@ -430,6 +448,10 @@ type watcher struct {
 	ranges    chan []models.PluginRange
 	subscribe chan *pluginv1.Subscribe
 	positions chan *pluginv1.Position
+
+	// location is the location subscription work of the built-in Locator,
+	// and nil for any other plugin.
+	location *locationSync
 
 	tracking pubsub.Subscription
 	heard    pubsub.Feed
@@ -561,6 +583,9 @@ func (w *watcher) applySubscribe(sub *pluginv1.Subscribe) {
 // setTracking subscribes the plugin to the radios with tracking on, and
 // sends them all, or ends that subscription.
 func (w *watcher) setTracking(on bool) {
+	if w.location != nil {
+		defer w.location.setTracking(on)
+	}
 	if !on {
 		if w.tracking != nil {
 			_ = w.tracking.Close()

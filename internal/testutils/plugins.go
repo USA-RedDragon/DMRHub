@@ -388,3 +388,63 @@ func ServeIgnoresUnknownMessages(t *testing.T, serve func(context.Context, *plug
 		t.Fatalf("serve did not end with the stream within %s", PluginConnectWait)
 	}
 }
+
+// RunBuiltin makes the built-in plugin with the key builtin, such as
+// "locator", and runs serve on its connection until the test ends, as the
+// hub runs a built-in plugin: the connection is the in-process one that
+// needs no token and that gets the features that only that plugin has. It
+// returns once the plugin is connected.
+func (p *Plugins) RunBuiltin(t testing.TB, builtin, name string, ranges []models.PluginRange, serve func(context.Context, *plugin.Conn) error) models.Plugin {
+	t.Helper()
+	added, err := models.EnsureBuiltinPlugin(p.db, builtin, name, "test", ranges, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, p.Server.Registry().SetInProcess(true))
+	certs, err := plugins.NewCertSource(p.cfg.GetDerivedSecret(), "", "")
+	require.NoError(t, err)
+	fp, err := certs.Fingerprint()
+	require.NoError(t, err)
+	srv := grpc.NewServer(
+		grpc.WaitForHandlers(true),
+		grpc.Creds(credentials.NewTLS(&tls.Config{GetCertificate: certs.GetCertificate, MinVersion: tls.VersionTLS13})),
+		grpc.StreamInterceptor(func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			return handler(srv, &insideStream{ServerStream: ss, ctx: plugins.InProcess(ss.Context(), added.ID)})
+		}),
+	)
+	pluginv1.RegisterPluginServiceServer(srv, p.Server.Service())
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	connected := make(chan struct{})
+	var once sync.Once
+	go func() {
+		defer close(done)
+		plugin.Run(ctx, plugin.Options{Address: lis.Addr().String(), Token: "in-process", Fingerprint: fp}, func(ctx context.Context, c *plugin.Conn) error {
+			once.Do(func() { close(connected) })
+			return serve(ctx, c)
+		})
+	}()
+	wait, stop := context.WithTimeout(t.Context(), PluginConnectWait)
+	defer stop()
+	select {
+	case <-connected:
+	case <-wait.Done():
+		require.FailNow(t, "the plugin did not connect", "%s, within %s", name, PluginConnectWait)
+	}
+	return added
+}
+
+// insideStream is a server stream with the context of a stream of a plugin
+// that runs inside DMRHub.
+type insideStream struct {
+	grpc.ServerStream
+	ctx context.Context //nolint:containedctx // the context of the stream
+}
+
+func (s *insideStream) Context() context.Context { return s.ctx }

@@ -160,7 +160,7 @@ func WithAPRSInbox() ServiceOption {
 
 // features returns what the service serves besides bursts, tracking,
 // positions and the network.
-func (s *Service) features() []pluginv1.Feature {
+func (s *Service) features(p *models.Plugin) []pluginv1.Feature {
 	f := []pluginv1.Feature{
 		pluginv1.Feature_FEATURE_STORE, pluginv1.Feature_FEATURE_LOOKUP, pluginv1.Feature_FEATURE_REPEATER,
 		pluginv1.Feature_FEATURE_HEARD, pluginv1.Feature_FEATURE_TEXTS, pluginv1.Feature_FEATURE_SWITCHES,
@@ -179,6 +179,9 @@ func (s *Service) features() []pluginv1.Feature {
 	}
 	if s.email != nil {
 		f = append(f, pluginv1.Feature_FEATURE_EMAIL)
+	}
+	if isLocator(p) {
+		f = append(f, pluginv1.Feature_FEATURE_LOCATION_SUBSCRIPTIONS)
 	}
 	return f
 }

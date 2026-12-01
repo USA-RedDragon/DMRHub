@@ -60,7 +60,7 @@
     "@vue/eslint-config-typescript": "14.9.0",
     "@vue/test-utils": "2.5.1",
     "@vue/tsconfig": "0.9.1",
-    "cypress": "16.2.1",
+    "cypress": "16.5.0",
     "cypress-mochawesome-reporter": "5.0.0",
     "cypress-multi-reporters": "2.1.0",
     "cypress-wait-for-stable-dom": "0.1.0",

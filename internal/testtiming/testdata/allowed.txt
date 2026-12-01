@@ -137,6 +137,7 @@ sleep	internal/testutils/ambeserver.go	2	protocol pacing of the fake AMBE server
 deadline	internal/testutils/backends.go	5	setup probes: each 2 s ping runs inside pool.Retry, which tries again until the pool max wait of 3 min, and the clear of a Redis or MySQL spare on cleanup only logs or drops the spare on error; no test fails on a starved probe
 sleep	internal/testutils/bubble/bubble.go	1	virtual time: these helpers wait in the synctest bubbles of their callers
 timer	internal/testutils/bubble/bubble.go	1	virtual time: these helpers wait in the synctest bubbles of their callers
+sleep	internal/testutils/bubble/writelock.go	1	holds a SQLite write lock for real time so the busy handler of a statement in a bubble waits; no event marks a statement waiting in the busy handler
 elapsed	internal/testutils/clockstep/clockstep_linux.go	1	checks a real wall-clock step: Step moves the wall clock of the VM and verifies that it moved by d; only a real clock can show that
 timer	internal/testutils/droidstar.go	1	event wait: WaitLine wakes on each new line of the external DroidStar process; the timer only ends a wait that fails
 pickport	internal/testutils/freeport_test.go	1	tests FreeUDPPort itself

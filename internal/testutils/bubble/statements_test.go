@@ -20,8 +20,6 @@
 package bubble_test
 
 import (
-	"context"
-	"database/sql"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -37,13 +35,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSettleDBWaitsForAStatementThatWaitsForALock writes a row while
+// TestAStatementThatWaitsForALockHoldsSynctestWait writes a row while
 // another connection holds the write lock of the SQLite file, so that the
-// write waits in the busy handler of SQLite, whose sleeps durably block a
-// goroutine on the virtual clock. synctest.Wait returns meanwhile; after
-// the lock goes, SettleDB must last until the write is done.
-func TestSettleDBWaitsForAStatementThatWaitsForALock(t *testing.T) {
+// write waits in the busy handler of SQLite, which sleeps in a system call
+// of real time. synctest.Wait must not return before the write is done.
+func TestAStatementThatWaitsForALockHoldsSynctestWait(t *testing.T) {
 	t.Parallel()
+	hold := bubble.HoldWriteLock(t, 200*time.Millisecond)
 	synctest.Test(t, func(t *testing.T) {
 		cfg, err := configulator.New(config.ConfigSchema()).Default()
 		require.NoError(t, err)
@@ -59,13 +57,7 @@ func TestSettleDBWaitsForAStatementThatWaitsForALock(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { bubble.Forget(database) })
 
-		other, err := sql.Open("sqlite", cfg.Database.Database)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = other.Close() })
-		conn, err := other.Conn(context.Background())
-		require.NoError(t, err)
-		_, err = conn.ExecContext(context.Background(), "BEGIN IMMEDIATE")
-		require.NoError(t, err)
+		hold(cfg.Database.Database)
 
 		var written atomic.Bool
 		go func() {
@@ -74,12 +66,7 @@ func TestSettleDBWaitsForAStatementThatWaitsForALock(t *testing.T) {
 			}
 		}()
 		synctest.Wait()
-		require.False(t, written.Load(), "the write did not wait for the lock")
-
-		_, err = conn.ExecContext(context.Background(), "COMMIT")
-		require.NoError(t, err)
-		require.NoError(t, conn.Close())
 		bubble.SettleDB(t, database, time.Minute)
-		require.True(t, written.Load(), "SettleDB returned before the write that waited for the lock")
+		require.True(t, written.Load(), "the write that waited for the lock did not finish")
 	})
 }

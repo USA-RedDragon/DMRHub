@@ -147,6 +147,8 @@
         </CardContent>
       </Card>
     </form>
+
+    <LocationSubscriptionCard v-if="state === 'ready'" :radio="radio" :saved="savedCount" />
   </div>
 </template>
 
@@ -155,6 +157,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { useHead } from '@unhead/vue';
 
+import LocationSubscriptionCard from '@/components/LocationSubscriptionCard.vue';
 import { Button as ShadButton } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input as ShadInput } from '@/components/ui/input';
@@ -206,6 +209,7 @@ const form = reactive<PositionRadioPut>({
   aprs_comment: '',
 });
 const saving = ref(false);
+const savedCount = ref(0);
 const message = ref('');
 const failed = ref(false);
 
@@ -252,6 +256,7 @@ const save = async () => {
       aprs_comment: s.aprs_comment,
     });
     message.value = 'Saved.';
+    savedCount.value++;
   } catch (err) {
     failed.value = true;
     message.value = errorText(err, 'Could not save. Try again later.');

@@ -77,6 +77,35 @@ export type RepeaterPosition = {
 
 export type PositionRadioPut = Omit<PositionRadio, 'radio_id'>;
 
+export type LocationAction = 'subscribe' | 'once' | 'unsubscribe' | 'cancel';
+
+export type LocationSubscriptionState = {
+  state: string;
+  detail?: string;
+  interval_seconds: number;
+  sent_at?: string;
+  acknowledged_at?: string;
+  reported_at?: string;
+};
+
+export type LocationCommand = {
+  action: 'subscribe' | 'once' | 'unsubscribe';
+  state: string;
+  detail?: string;
+  created_at: string;
+  sent_at?: string;
+};
+
+export type LocationSubscription = {
+  radio_id: number;
+  tracking: boolean;
+  interval_seconds: number;
+  available: boolean;
+  subscription?: LocationSubscriptionState;
+  command?: LocationCommand;
+  retry_after_seconds?: number;
+};
+
 export type PositionPush = {
   kind: 'position';
   position: Position;
@@ -136,6 +165,28 @@ export async function setPositionRadio(radio: number, body: PositionRadioPut): P
   return res.data;
 }
 
+export async function getLocationSubscription(radio: number): Promise<LocationSubscription> {
+  const res = await API.get(`/positions/${radio}/subscription`);
+  return res.data;
+}
+
+/**
+ * postLocationSubscription sends a command. A radio that still holds its
+ * last command answers 429 with the subscription, which this returns too.
+ */
+export async function postLocationSubscription(radio: number, action: LocationAction): Promise<LocationSubscription> {
+  try {
+    const res = await API.post(`/positions/${radio}/subscription`, { action });
+    return res.data;
+  } catch (err) {
+    const r = (err as { response?: { status?: number; data?: Partial<LocationSubscription> } })?.response;
+    if (r?.status === 429 && typeof r.data?.radio_id === 'number') {
+      return r.data as LocationSubscription;
+    }
+    throw err;
+  }
+}
+
 export function trackURL(radio: number, format: 'gpx' | 'geojson' | 'csv'): string {
   return `/api/v1/positions/${radio}/track?format=${format}`;
 }
@@ -191,6 +242,22 @@ export function formatAgo(iso: string, now: number = Date.now()): string {
     return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
   }
   return `${Math.round(hours / 24)} days ago`;
+}
+
+/** formatDuration writes seconds as a duration: 45 s, 10 min, 1 h 5 min. */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const parts = [h > 0 ? `${h} h` : '', m > 0 ? `${m} min` : '', s > 0 || total === 0 ? `${s} s` : ''].filter((x) => x !== '');
+  return parts.join(' ');
+}
+
+/** formatAge is the time since iso, to the second under a minute. */
+export function formatAge(iso: string, now: number = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  return seconds < 60 ? `${seconds} s ago` : formatAgo(iso, now);
 }
 
 export function formatRetention(hours: number): string {

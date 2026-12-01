@@ -79,7 +79,7 @@ func ApplyRoutes(current configPkg.Source, router *gin.Engine, dmrHub *hub.Hub, 
 	ownPassword := middleware.RequireOwnPassword()
 	apiV1 := router.Group("/api/v1")
 	apiV1.Use(ratelimit, bearer, ownPassword)
-	v1(current, apiV1, userSuspension, v1AuthControllers.NewResetLimits(db))
+	v1(current, apiV1, userSuspension, v1AuthControllers.NewResetLimits(db), v1PositionsControllers.NewSubscriptionLimits(db))
 
 	router.GET("/ws/lastheard", ratelimit, middleware.RequireLoginToView(current), websocket.CreatePublicHandler(config, websocketControllers.CreatePublicCallsWebsocket(current, pubsub)))
 	router.GET("/ws/listen", ratelimit, websocketControllers.ListenAddress(), websocket.CreatePublicHandler(config, websocketControllers.CreateListenWebsocket(current, dmrHub, db, pubsub)))
@@ -106,7 +106,7 @@ func requireOpenBridge(current configPkg.Source) gin.HandlerFunc {
 	}
 }
 
-func v1(current configPkg.Source, group *gin.RouterGroup, userSuspension gin.HandlerFunc, resetLimits *v1AuthControllers.ResetLimits) {
+func v1(current configPkg.Source, group *gin.RouterGroup, userSuspension gin.HandlerFunc, resetLimits *v1AuthControllers.ResetLimits, subscriptionLimits *v1PositionsControllers.SubscriptionLimits) {
 	view := middleware.RequireLoginToView(current)
 	v1Auth := group.Group("/auth")
 	v1Auth.POST("/login", v1AuthControllers.POSTLogin)
@@ -254,6 +254,8 @@ func v1(current configPkg.Source, group *gin.RouterGroup, userSuspension gin.Han
 	v1Positions.PUT("/:id/settings", v1PositionsControllers.PUTPositionRadio)
 	v1Positions.GET("/:id", v1PositionsControllers.GETRadioPositions)
 	v1Positions.GET("/:id/track", v1PositionsControllers.GETTrack)
+	v1Positions.GET("/:id/subscription", v1PositionsControllers.GETSubscription)
+	v1Positions.POST("/:id/subscription", v1PositionsControllers.POSTSubscription(subscriptionLimits))
 
 	v1Messages := group.Group("/messages")
 	v1Messages.Use(middleware.RequireLogin(), userSuspension)

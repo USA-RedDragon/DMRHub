@@ -350,7 +350,7 @@ func deleteRadioID(c *gin.Context, db *gorm.DB, user *models.User) {
 			return nil
 		}
 		if err := models.DeleteLocationState(tx, uint(id)); err != nil {
-			return err
+			return fmt.Errorf("could not remove the location state of radio ID %d: %w", id, err)
 		}
 		return models.DeleteRadioIDDrift(tx, uint(id))
 	})

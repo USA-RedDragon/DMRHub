@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
 ARG DMRGO_REF=main
 ARG SOURCES_RUN
@@ -6,7 +6,7 @@ ARG PREVIOUS_IMAGE=ghcr.io/usa-reddragon/dmrhub-docs:main
 
 FROM --platform=$BUILDPLATFORM ${PREVIOUS_IMAGE} AS previous
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a AS dmrgo-clone
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS dmrgo-clone
 ARG DMRGO_REF
 ARG SOURCES_RUN
 RUN apk add --no-cache git
@@ -16,7 +16,7 @@ RUN git clone --quiet --filter=blob:none --no-checkout https://github.com/USA-Re
 FROM scratch AS dmrgo
 COPY --from=dmrgo-clone /dmrgo /
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a AS hubgit-clone
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS hubgit-clone
 ARG SOURCES_RUN
 RUN apk add --no-cache git
 RUN git clone --quiet --bare --filter=blob:none https://github.com/USA-RedDragon/DMRHub.git /hub.git
@@ -24,7 +24,7 @@ RUN git clone --quiet --bare --filter=blob:none https://github.com/USA-RedDragon
 FROM scratch AS hubgit
 COPY --from=hubgit-clone /hub.git /
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a AS site
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS site
 RUN apk add --no-cache git pandoc-cli python3 zstd
 COPY --from=dmrgo / /src/dmrgo
 COPY --from=hubgit / /src/hub.git

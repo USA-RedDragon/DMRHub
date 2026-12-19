@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
 ARG DMRGO_REF=main
 ARG SOURCES_RUN
@@ -6,7 +6,7 @@ ARG PREVIOUS_IMAGE=ghcr.io/usa-reddragon/dmrhub-docs:main
 
 FROM --platform=$BUILDPLATFORM ${PREVIOUS_IMAGE} AS previous
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a AS dmrgo-clone
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS dmrgo-clone
 ARG DMRGO_REF
 ARG SOURCES_RUN
 RUN apk add --no-cache git
@@ -16,7 +16,7 @@ RUN git clone --quiet --filter=blob:none --no-checkout https://github.com/USA-Re
 FROM scratch AS dmrgo
 COPY --from=dmrgo-clone /dmrgo /
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a AS hubgit-clone
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS hubgit-clone
 ARG SOURCES_RUN
 RUN apk add --no-cache git
 RUN git clone --quiet --bare --filter=blob:none https://github.com/USA-RedDragon/DMRHub.git /hub.git
@@ -24,7 +24,7 @@ RUN git clone --quiet --bare --filter=blob:none https://github.com/USA-RedDragon
 FROM scratch AS hubgit
 COPY --from=hubgit-clone /hub.git /
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a AS site
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS site
 RUN apk add --no-cache git pandoc-cli python3 zstd
 COPY --from=dmrgo / /src/dmrgo
 COPY --from=hubgit / /src/hub.git
@@ -39,7 +39,7 @@ RUN --mount=type=bind,from=previous,target=/previous \
       /previous/site/docs/_shell /site/docs/_shell \
       /previous/site/docs/_assets /site/docs/_assets
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS server
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS server
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

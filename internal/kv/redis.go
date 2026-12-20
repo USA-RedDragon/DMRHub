@@ -242,7 +242,7 @@ func (kv *redisKV) Expire(ctx context.Context, key string, ttl time.Duration) er
 		return fmt.Errorf("redis expire %s: %w", key, err)
 	}
 	if !result {
-		return fmt.Errorf("key %s not found", key)
+		return fmt.Errorf("redis expire %s: %w", key, ErrNotFound)
 	}
 	return nil
 }

@@ -177,29 +177,40 @@ func (s *Server) holdLease(ctx context.Context) bool {
 var errTakenElsewhere = errors.New("another replica holds the lease")
 
 // tryLease takes or renews the lease in the KV store and reports whether
-// this replica holds it, or errTakenElsewhere.
+// this replica holds it, or errTakenElsewhere. A lease that runs out
+// between the steps of a late renewal is free, so tryLease tries to take
+// it once more instead of reporting it lost.
 func (s *Server) tryLease(ctx context.Context) (bool, error) {
-	ok, err := s.kv.SetNX(ctx, egressLeaseKey, s.leaseValue(), EgressLeaseTTL)
-	if err != nil {
-		return false, fmt.Errorf("taking the lease: %w", err)
-	}
-	if ok {
+	for again := true; ; again = false {
+		ok, err := s.kv.SetNX(ctx, egressLeaseKey, s.leaseValue(), EgressLeaseTTL)
+		if err != nil {
+			return false, fmt.Errorf("taking the lease: %w", err)
+		}
+		if ok {
+			return true, nil
+		}
+		v, err := s.kv.Get(ctx, egressLeaseKey)
+		if errors.Is(err, kv.ErrNotFound) {
+			if again {
+				continue
+			}
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("reading the lease: %w", err)
+		}
+		if string(v) != s.leaseValue() {
+			return false, errTakenElsewhere
+		}
+		err = s.kv.Expire(ctx, egressLeaseKey, EgressLeaseTTL)
+		if errors.Is(err, kv.ErrNotFound) && again {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("renewing the lease: %w", err)
+		}
 		return true, nil
 	}
-	v, err := s.kv.Get(ctx, egressLeaseKey)
-	if errors.Is(err, kv.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reading the lease: %w", err)
-	}
-	if string(v) != s.leaseValue() {
-		return false, errTakenElsewhere
-	}
-	if err := s.kv.Expire(ctx, egressLeaseKey, EgressLeaseTTL); err != nil {
-		return false, fmt.Errorf("renewing the lease: %w", err)
-	}
-	return true, nil
 }
 
 func (s *Server) runLease(ctx context.Context) {

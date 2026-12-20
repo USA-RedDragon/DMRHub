@@ -327,6 +327,64 @@ func TestAStopGivesUpALeaseThatAFollowerHolds(t *testing.T) {
 	})
 }
 
+// lapsingKV lets the egress lease run out right before the next call of
+// op on it, once lapse is set, as when a renewal comes late on a starved
+// machine and the lease runs out between its steps.
+type lapsingKV struct {
+	kv.KV
+	op    string
+	lapse atomic.Bool
+}
+
+func (l *lapsingKV) runOut(ctx context.Context, op, key string) {
+	if op == l.op && key == egressLeaseKey && l.lapse.CompareAndSwap(true, false) {
+		_ = l.Delete(ctx, key)
+	}
+}
+
+func (l *lapsingKV) Get(ctx context.Context, key string) ([]byte, error) {
+	l.runOut(ctx, "get", key)
+	return l.KV.Get(ctx, key) //nolint:wrapcheck
+}
+
+func (l *lapsingKV) Expire(ctx context.Context, key string, ttl time.Duration) error {
+	l.runOut(ctx, "expire", key)
+	return l.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
+}
+
+// TestAHolderWhoseLeaseRunsOutInARenewalKeepsSending lets the egress lease
+// of the only replica run out in the middle of a renewal. No other replica
+// holds the lease, so the holder must take it again and keep sending, not
+// drop the egress until a later renewal takes it.
+func TestAHolderWhoseLeaseRunsOutInARenewalKeepsSending(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"get", "expire"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := configulator.New(config.ConfigSchema()).Default()
+			require.NoError(t, err)
+			ctx := context.Background()
+			store, err := kv.MakeKV(ctx, &cfg, kv.WithoutCallBound())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = store.Close() })
+			lapsing := &lapsingKV{KV: store, op: op}
+			fake := clock.NewFake(time.Unix(0, 0))
+			s := &Server{clock: fake, kv: lapsing, id: "a", done: make(chan struct{})}
+			s.renewLease(ctx)
+			require.True(t, s.IsEgressLeader())
+
+			fake.Advance(EgressLeaseTTL)
+			lapsing.lapse.Store(true)
+			s.renewLease(ctx)
+			require.False(t, lapsing.lapse.Load(), "the lease did not run out in the renewal")
+			assert.True(t, s.IsEgressLeader(), "the holder stopped sending though no other replica holds the lease")
+			v, err := store.Get(ctx, egressLeaseKey)
+			require.NoError(t, err, "the holder did not take the lease again")
+			assert.Equal(t, s.leaseValue(), string(v))
+		})
+	}
+}
+
 // TestAHolderThatLostTheLeaseAtARenewalSendsUntilTheTakenMessage lets
 // another replica take the egress lease of a holder whose renewal came
 // late, as on a starved machine, and announce it. The packets on the egress

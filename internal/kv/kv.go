@@ -29,8 +29,8 @@ import (
 	"github.com/USA-RedDragon/DMRHub/internal/config"
 )
 
-// ErrNotFound is the error of a Get of a key that does not exist or has
-// expired.
+// ErrNotFound is the error of a Get or an Expire of a key that does not
+// exist or has expired.
 var ErrNotFound = errors.New("not found")
 
 // ErrKeep is the error of an RPushTrim that would keep no element.

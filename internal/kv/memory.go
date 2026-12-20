@@ -148,7 +148,7 @@ func (kv inMemoryKV) Expire(_ context.Context, key string, ttl time.Duration) er
 	})
 	if !found {
 		status = "not_found"
-		return fmt.Errorf("key %s not found", key)
+		return fmt.Errorf("key %s %w", key, ErrNotFound)
 	}
 	if ttl <= 0 {
 		status = "deleted"

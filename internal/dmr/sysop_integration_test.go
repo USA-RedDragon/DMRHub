@@ -34,30 +34,6 @@ func burstOf(stream uint, n int) models.Packet {
 	return p
 }
 
-func sendUntil(t *testing.T, talker, kept *testutils.MMDVMClient, stream uint, from int, stop <-chan struct{}) <-chan int {
-	t.Helper()
-	sent := make(chan int, 1)
-	go func() {
-		n := from
-		defer func() { sent <- n }()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			if talker.SendDMRD(burstOf(stream, n)) != nil {
-				return
-			}
-			n++
-			if len(testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1))) == 0 {
-				return
-			}
-		}
-	}()
-	return sent
-}
-
 // TestADroppedCallStopsOnItsRepeaterOnEveryReplica drops a TG call on one
 // listening hotspot from the hub of the other replica, and then a call at
 // the hotspot it comes from. A dropped hotspot gets the terminator of the
@@ -66,65 +42,74 @@ func sendUntil(t *testing.T, talker, kept *testutils.MMDVMClient, stream uint, f
 // ends the call for every listener with a terminator.
 func TestADroppedCallStopsOnItsRepeaterOnEveryReplica(t *testing.T) {
 	t.Parallel()
-	forAllBackends(t, func(t *testing.T, stack *testutils.IntegrationStack) {
-		stack.SeedUser(t, 1000001, "N0CALL")
-		stack.SeedTalkgroup(t, 1, "TG1")
-		for _, id := range []uint{100001, 100002, 100003} {
-			stack.SeedMMDVMRepeater(t, id, 1000001, testPassword)
+	forAllBackends(t, dropACallOnEveryReplica)
+}
+
+func dropACallOnEveryReplica(t *testing.T, stack *testutils.IntegrationStack) {
+	t.Helper()
+	stack.SeedUser(t, 1000001, "N0CALL")
+	stack.SeedTalkgroup(t, 1, "TG1")
+	for _, id := range []uint{100001, 100002, 100003} {
+		stack.SeedMMDVMRepeater(t, id, 1000001, testPassword)
+	}
+	stack.AssignTS1StaticTG(t, 100002, 1)
+	stack.AssignTS1StaticTG(t, 100003, 1)
+	second := stack.SpawnSecondReplica(t)
+	stack.StartServers(t)
+
+	connect := func(id uint32, addr string) *testutils.MMDVMClient {
+		c := testutils.NewMMDVMClient(id, "", testPassword)
+		require.NoError(t, c.Connect(addr))
+		t.Cleanup(c.Close)
+		require.NoError(t, c.WaitReady(handshakeWait))
+		return c
+	}
+	talker := connect(100001, stack.MMDVMAddr)
+	dropped := connect(100002, second.MMDVMAddr)
+	kept := connect(100003, stack.MMDVMAddr)
+	waitSubscribed(t, second.Hub, 100002, 1, true)
+	waitSubscribed(t, stack.Hub, 100003, 1, true)
+
+	require.NoError(t, talker.SendDMRD(burstOf(7701, 1)))
+	require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
+	require.NotEmpty(t, testutils.Collect(dropped.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
+
+	applied := make(chan uint, 1)
+	t.Cleanup(second.Hub.OnCallDrop(func(id uint) {
+		select {
+		case applied <- id:
+		default:
 		}
-		stack.AssignTS1StaticTG(t, 100002, 1)
-		stack.AssignTS1StaticTG(t, 100003, 1)
-		second := stack.SpawnSecondReplica(t)
-		stack.StartServers(t)
+	}))
+	stack.Hub.DropCall(100002, false, 7701, 1000001, 1)
+	require.Equal(t, []uint{100002}, testutils.Collect(applied, deliverWait, gotN[uint](1)), "the second replica did not take the drop")
+	require.NoError(t, talker.SendDMRD(burstOf(7701, 2)))
+	require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)), "the other hotspot keeps the call")
+	got := receiveCall(dropped, 1)
+	require.NotEmpty(t, got)
+	require.True(t, isTerminator(got[len(got)-1]), "the dropped hotspot gets the terminator of the call")
 
-		connect := func(id uint32, addr string) *testutils.MMDVMClient {
-			c := testutils.NewMMDVMClient(id, "", testPassword)
-			require.NoError(t, c.Connect(addr))
-			t.Cleanup(c.Close)
-			require.NoError(t, c.WaitReady(handshakeWait))
-			return c
-		}
-		talker := connect(100001, stack.MMDVMAddr)
-		dropped := connect(100002, second.MMDVMAddr)
-		kept := connect(100003, stack.MMDVMAddr)
-		waitSubscribed(t, second.Hub, 100002, 1, true)
-		waitSubscribed(t, stack.Hub, 100003, 1, true)
+	for i := range 3 {
+		require.NoError(t, talker.SendDMRD(burstOf(7701, 3+i)))
+		require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)), "the other hotspot keeps the call")
+	}
+	require.NoError(t, talker.SendDMRD(makeGroupVoiceTermPacket(1000001, 1, 7701, false)))
+	require.NotEmpty(t, receiveCall(kept, 1))
+	assert.Empty(t, dropped.Drain(drainWait), "the dropped hotspot got more of the call")
 
-		require.NoError(t, talker.SendDMRD(burstOf(7701, 1)))
-		require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
-		require.NotEmpty(t, testutils.Collect(dropped.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
+	sendGroupCall(t, talker.SendDMRD, 1, 7702, false)
+	assert.NotEmpty(t, receiveCall(dropped, 1), "the next call reaches the hotspot again")
+	assert.NotEmpty(t, receiveCall(kept, 1))
 
-		stack.Hub.DropCall(100002, false, 7701, 1000001, 1)
-		stop := make(chan struct{})
-		sent := sendUntil(t, talker, kept, 7701, 2, stop)
-		got := testutils.Collect(dropped.ReceivedPackets(), deliverWait, callEnds(1))
-		close(stop)
-		n := <-sent
-		require.NotEmpty(t, got)
-		require.True(t, isTerminator(got[len(got)-1]), "the dropped hotspot gets the terminator of the call")
-
-		for i := range 3 {
-			require.NoError(t, talker.SendDMRD(burstOf(7701, n+i)))
-			require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)), "the other hotspot keeps the call")
-		}
-		require.NoError(t, talker.SendDMRD(makeGroupVoiceTermPacket(1000001, 1, 7701, false)))
-		require.NotEmpty(t, receiveCall(kept, 1))
-		assert.Empty(t, dropped.Drain(drainWait), "the dropped hotspot got more of the call")
-
-		sendGroupCall(t, talker.SendDMRD, 1, 7702, false)
-		assert.NotEmpty(t, receiveCall(dropped, 1), "the next call reaches the hotspot again")
-		assert.NotEmpty(t, receiveCall(kept, 1))
-
-		require.NoError(t, talker.SendDMRD(burstOf(7703, 1)))
-		require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
-		require.NotEmpty(t, testutils.Collect(dropped.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
-		stack.Hub.DropCall(100001, false, 7703, 1000001, 1)
-		require.NoError(t, talker.SendDMRD(burstOf(7703, 2)))
-		require.True(t, isTerminator(receiveCall(kept, 1)[0]), "the next burst of a call dropped at its source is a terminator")
-		require.True(t, isTerminator(receiveCall(dropped, 1)[0]))
-		require.NoError(t, talker.SendDMRD(burstOf(7703, 3)))
-		assert.Empty(t, kept.Drain(drainWait), "a listener got more of a call dropped at its source")
-	})
+	require.NoError(t, talker.SendDMRD(burstOf(7703, 1)))
+	require.NotEmpty(t, testutils.Collect(kept.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
+	require.NotEmpty(t, testutils.Collect(dropped.ReceivedPackets(), deliverWait, gotN[models.Packet](1)))
+	stack.Hub.DropCall(100001, false, 7703, 1000001, 1)
+	require.NoError(t, talker.SendDMRD(burstOf(7703, 2)))
+	require.True(t, isTerminator(receiveCall(kept, 1)[0]), "the next burst of a call dropped at its source is a terminator")
+	require.True(t, isTerminator(receiveCall(dropped, 1)[0]))
+	require.NoError(t, talker.SendDMRD(burstOf(7703, 3)))
+	assert.Empty(t, kept.Drain(drainWait), "a listener got more of a call dropped at its source")
 }
 
 // TestAResetEndsTheSessionOnEveryReplica resets a hotspot that is logged

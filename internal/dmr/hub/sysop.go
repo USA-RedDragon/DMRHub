@@ -88,8 +88,16 @@ func (h *Hub) DropCall(repeaterID uint, slot bool, stream, src, dst uint) {
 	}
 }
 
+// OnCallDrop calls fn with the ID of the repeater of a call that DropCall
+// dropped on any replica, once this replica stops carrying the call. The
+// returned func stops the calls.
+func (h *Hub) OnCallDrop(fn func(repeaterID uint)) (stop func()) {
+	return h.watchers.add(callDropTopic, fn)
+}
+
 func (h *Hub) applyDrop(d callDrop) {
 	h.drops.Store(repeaterSlot{repeater: d.Repeater, slot: d.Slot}, dropRecord{stream: d.Stream, src: d.Src, dst: d.Dst, last: h.clock.Now()})
+	h.watchers.call(callDropTopic, d.Repeater)
 }
 
 func (h *Hub) listenDrops(sub pubsub.Subscription) {

@@ -38,8 +38,12 @@ type HubDelivery struct {
 }
 
 // NewHubDelivery registers an MMDVM server with h for the length of the test.
+// The lookups of h wait for the database for the length of the test, since
+// a burst that a lookup gives up on after lookup.Wait is dropped, and a
+// slow machine must not drop the one burst of RequireGroupBurst.
 func NewHubDelivery(t *testing.T, h *hub.Hub) *HubDelivery {
 	t.Helper()
+	t.Cleanup(h.HoldLookupWaits())
 	handle := h.RegisterServer(hub.ServerConfig{Name: models.RepeaterTypeMMDVM, Role: hub.RoleRepeater})
 	t.Cleanup(func() { h.UnregisterServer(models.RepeaterTypeMMDVM) })
 	return &HubDelivery{hub: h, handle: handle, stream: 60000}

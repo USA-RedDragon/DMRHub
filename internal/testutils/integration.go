@@ -444,7 +444,7 @@ func (s *IntegrationStack) awaitReplicas(t *testing.T, topic string, on func(*hu
 		})
 		defer stop()
 	}
-	require.NoError(t, s.PubSub.Publish(topic, []byte("testutils:"+strconv.Itoa(noticeMarker))))
+	require.NoError(t, s.PubSub.Publish(topic, []byte("testutils:"+strconv.FormatUint(noticeMarker, 10))))
 	got := Collect(taken, DeliveryWait, func(got []struct{}) bool { return len(got) == len(hubs) })
 	require.Len(t, got, len(hubs), "the replicas did not take the notices of %s", topic)
 }

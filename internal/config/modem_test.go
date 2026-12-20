@@ -53,6 +53,9 @@ func TestModemDefaults(t *testing.T) {
 }
 
 func TestModemValidation(t *testing.T) {
+	// A variable, so that 1 << uint32Bits compiles where uint is 32 bits wide;
+	// there it is 0, the only invalid value such a uint can hold.
+	uint32Bits := 32
 	t.Parallel()
 	good := func(m *config.Modem) {
 		m.Enabled = true
@@ -70,11 +73,11 @@ func TestModemValidation(t *testing.T) {
 		{"no port", func(m *config.Modem) { m.Port = "" }, "dmr.modem.port", config.ErrInvalidModemPort},
 		{"baud", func(m *config.Modem) { m.Baud = 1200 }, "dmr.modem.baud", config.ErrInvalidModemBaud},
 		{"no repeater", func(m *config.Modem) { m.RepeaterID = 0 }, "dmr.modem.repeater-id", config.ErrInvalidModemRepeaterID},
-		{"repeater too big", func(m *config.Modem) { m.RepeaterID = 1 << 32 }, "dmr.modem.repeater-id", config.ErrInvalidModemRepeaterID},
+		{"repeater too big", func(m *config.Modem) { m.RepeaterID = 1 << uint32Bits }, "dmr.modem.repeater-id", config.ErrInvalidModemRepeaterID},
 		{"color code", func(m *config.Modem) { m.ColorCode = 16 }, "dmr.modem.color-code", config.ErrInvalidModemColorCode},
 		{"no rx frequency", func(m *config.Modem) { m.RXFrequency = 0 }, "dmr.modem.rx-frequency", config.ErrInvalidModemFrequency},
 		{"no tx frequency", func(m *config.Modem) { m.TXFrequency = 0 }, "dmr.modem.tx-frequency", config.ErrInvalidModemFrequency},
-		{"tx frequency above 32 bits", func(m *config.Modem) { m.TXFrequency = 1 << 32 }, "dmr.modem.tx-frequency", config.ErrInvalidModemFrequency},
+		{"tx frequency above 32 bits", func(m *config.Modem) { m.TXFrequency = 1 << uint32Bits }, "dmr.modem.tx-frequency", config.ErrInvalidModemFrequency},
 		{"rx offset below 0 Hz", func(m *config.Modem) { m.RXOffset = -438800001 }, "dmr.modem.rx-frequency", config.ErrInvalidModemFrequency},
 		{"rf level", func(m *config.Modem) { m.RFLevel = 101 }, "dmr.modem.rf-level", config.ErrInvalidModemLevel},
 		{"rx level", func(m *config.Modem) { m.RXLevel = -1 }, "dmr.modem.rx-level", config.ErrInvalidModemLevel},

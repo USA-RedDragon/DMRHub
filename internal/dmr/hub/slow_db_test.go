@@ -47,10 +47,14 @@ const (
 // wait for release while held.
 type slowDB struct {
 	on   atomic.Bool
+	by   atomic.Int64
 	mu   sync.Mutex
 	gate chan struct{}
 	held atomic.Int64
 }
+
+// slowDBs holds the slowDB of each database that registerSlow prepared.
+var slowDBs sync.Map //nolint:gochecknoglobals // the slowDB of the database of each test of the process
 
 // hold makes every statement from now on wait for release.
 func (s *slowDB) hold() {
@@ -76,7 +80,22 @@ func slowDown(t *testing.T, database *gorm.DB) *slowDB {
 	return slowDownBy(t, database, slowStatement)
 }
 
+// slowDownBy returns the slowDB of database, whose statements take d when
+// it is on.
 func slowDownBy(t *testing.T, database *gorm.DB, d time.Duration) *slowDB {
+	t.Helper()
+	v, ok := slowDBs.Load(database)
+	require.True(t, ok, "the database of the test hub has no slowDB")
+	s, _ := v.(*slowDB)
+	s.by.Store(int64(d))
+	t.Cleanup(s.release)
+	return s
+}
+
+// registerSlow registers the callbacks of a slowDB on database. gorm
+// changes its callbacks without a lock, so they go in before any goroutine
+// uses database.
+func registerSlow(t testing.TB, database *gorm.DB) {
 	t.Helper()
 	s := &slowDB{}
 	wait := func(*gorm.DB) {
@@ -90,7 +109,7 @@ func slowDownBy(t *testing.T, database *gorm.DB, d time.Duration) *slowDB {
 			return
 		}
 		if s.on.Load() {
-			time.Sleep(d)
+			time.Sleep(time.Duration(s.by.Load()))
 		}
 	}
 	cb := database.Callback()
@@ -100,8 +119,8 @@ func slowDownBy(t *testing.T, database *gorm.DB, d time.Duration) *slowDB {
 	require.NoError(t, cb.Create().Before("gorm:create").Register("test:slow_create", wait))
 	require.NoError(t, cb.Update().Before("gorm:update").Register("test:slow_update", wait))
 	require.NoError(t, cb.Delete().Before("gorm:delete").Register("test:slow_delete", wait))
-	t.Cleanup(s.release)
-	return s
+	slowDBs.Store(database, s)
+	t.Cleanup(func() { slowDBs.Delete(database) })
 }
 
 type arrival struct {

@@ -102,6 +102,7 @@ func makeTestHubWrappingKV(t testing.TB, wrap func(pubsub.PubSub) pubsub.PubSub,
 	require.NoError(t, err)
 	registerQueryCounter(t, database)
 	registerStatements(t, database)
+	registerSlow(t, database)
 
 	inner, err := pubsub.MakePubSub(context.Background(), &defConfig)
 	require.NoError(t, err)

@@ -43,7 +43,8 @@ import (
 )
 
 // optionsProbe is a transport that keeps what the server writes, and runs
-// atAck when the server writes the RPTACK of the RPTO that follows a login.
+// atAck once the RPTACK of the RPTO that follows a login is kept, so that
+// no packet that atAck causes can come before that RPTACK.
 type optionsProbe struct {
 	out   chan []byte
 	acks  atomic.Int32
@@ -55,12 +56,10 @@ func (p *optionsProbe) ReadFrom([]byte) (int, net.Addr, error) { return 0, nil, 
 func (p *optionsProbe) Close() error { return nil }
 
 func (p *optionsProbe) WriteTo(b []byte, _ net.Addr) (int, error) {
-	if dmrd.Classify(b, dmrd.DialectMMDVM) == dmrd.CommandRPTACK {
-		if p.acks.Add(1) == 4 {
-			p.atAck()
-		}
-	}
 	p.out <- append([]byte(nil), b...)
+	if dmrd.Classify(b, dmrd.DialectMMDVM) == dmrd.CommandRPTACK && p.acks.Add(1) == 4 {
+		p.atAck()
+	}
 	return len(b), nil
 }
 

@@ -65,3 +65,23 @@ func TestALateCheckAllowsTheShareOfTheWholeWindow(t *testing.T) {
 		})
 	}
 }
+
+// TestAHelloThatArrivesAfterThePluginWaitsKeepsItWaiting starts the meter
+// of a plugin that already waits in poll_oneoff when the host takes its
+// hello, as the host does when it is slow to read the hello. The plugin
+// still waits, and its wait is not CPU time.
+func TestAHelloThatArrivesAfterThePluginWaitsKeepsItWaiting(t *testing.T) {
+	t.Parallel()
+	const window, share = time.Second, 0.5
+	fake := clock.NewFake(time.Unix(0, 0))
+	m := newMeter(fake)
+	m.Before(context.Background(), nil, nil, nil, nil)
+	fake.Advance(10 * time.Second)
+	m.start(fake.Now())
+	m.mu.Lock()
+	waiting := m.waiting
+	m.mu.Unlock()
+	assert.True(t, waiting, "the plugin waits in poll_oneoff")
+	fake.Advance(10 * window)
+	assert.False(t, m.over(fake.Now(), window, share), "a wait is not CPU time")
+}

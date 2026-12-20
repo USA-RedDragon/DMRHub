@@ -51,12 +51,13 @@ func newMeter(c clock.Clock) *meter {
 	return &meter{clock: c, since: now, window: now}
 }
 
-// start starts measuring at now, when the plugin said hello. Its start
-// takes the time it takes, within the limit of its hello.
+// start starts measuring at now, when the host takes the hello of the
+// plugin. The plugin may already wait in poll_oneoff by then, and keeps
+// waiting. Its start takes the time it takes, within the limit of its hello.
 func (m *meter) start(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.waiting, m.since, m.busy, m.window = false, now, 0, now
+	m.since, m.busy, m.window = now, 0, now
 	if cpu, ok := threadCPU(m.tid); ok && m.tid != 0 {
 		m.cpu = cpu
 	}

@@ -363,8 +363,9 @@ func TestAPRSMessagesGoBothWaysThroughTheHub(t *testing.T) {
 		sent = r.texts(4)
 		_, body = decoded(t, sent[3])
 		assert.Equal(t, "N4CALL-7: Local", body, "a message between two users of the hub comes back from the login")
-		assert.Equal(t, "N4CALL-7>"+aprs.ToCall+",TCPIP*::N1CALL-9 :Local{2", r.lines(4)[3])
-		assert.Equal(t, "N1CALL-9>"+aprs.ToCall+",TCPIP*::N4CALL-7 :ack2", r.lines(5)[4])
+		lines := r.lines(5)
+		assert.Equal(t, "N4CALL-7>"+aprs.ToCall+",TCPIP*::N1CALL-9 :Local{2", lines[3])
+		assert.Equal(t, "N1CALL-9>"+aprs.ToCall+",TCPIP*::N4CALL-7 :ack2", lines[4])
 	})
 }
 

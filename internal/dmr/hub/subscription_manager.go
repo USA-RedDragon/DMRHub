@@ -267,7 +267,7 @@ func (h *Hub) activateRepeaterLocked(ctx context.Context, repeaterID uint) {
 	}
 	feed := h.subscriptionMgr.feedOf(ctx, repeaterID)
 
-	p, err := h.loadRepeater(repeaterID, h.repeaters.bump())
+	p, err := h.loadRepeater(repeaterID, h.repeaters.bump(repeaterID))
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			h.repeaters.drop(repeaterID)

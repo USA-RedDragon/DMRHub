@@ -56,38 +56,42 @@ type repeaterCache struct {
 	entries *xsync.Map[uint, cachedRepeater]
 	flights *lookup.Flights[repeaterLoad, *models.Repeater]
 	mu      sync.Mutex
-	gen     uint64
+	seq     uint64
+	// gens holds, by repeater, the generation of its last reload or drop.
+	// A reload of one repeater leaves the loads of the others alone.
+	gens map[uint]uint64
 }
 
-// repeaterLoad is a repeater and the generation of the cache when its load
-// began, so that a read after a reload or a drop does not take the answer
-// of a load that may have read the database before the change.
+// repeaterLoad is a repeater and its generation when its load began, so
+// that a read after a reload or a drop of it does not take the answer of a
+// load that may have read the database before the change.
 type repeaterLoad struct {
 	id  uint
 	gen uint64
 }
 
 func newRepeaterCache(c clock.Clock) *repeaterCache {
-	return &repeaterCache{entries: xsync.NewMap[uint, cachedRepeater](), flights: lookup.NewFlights[repeaterLoad, *models.Repeater](c)}
+	return &repeaterCache{entries: xsync.NewMap[uint, cachedRepeater](), flights: lookup.NewFlights[repeaterLoad, *models.Repeater](c), gens: map[uint]uint64{}}
 }
 
-func (c *repeaterCache) generation() uint64 {
+func (c *repeaterCache) generation(id uint) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.gen
+	return c.gens[id]
 }
 
-func (c *repeaterCache) bump() uint64 {
+func (c *repeaterCache) bump(id uint) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gen++
-	return c.gen
+	c.seq++
+	c.gens[id] = c.seq
+	return c.seq
 }
 
 func (c *repeaterCache) store(id uint, rpt *models.Repeater, gen uint64, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.gen == gen {
+	if c.gens[id] == gen {
 		c.entries.Store(id, cachedRepeater{rpt: rpt, at: now, gen: gen, refreshing: &atomic.Bool{}})
 		return
 	}
@@ -102,14 +106,18 @@ func (c *repeaterCache) store(id uint, rpt *models.Repeater, gen uint64, now tim
 func (c *repeaterCache) drop(id uint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gen++
+	c.seq++
+	c.gens[id] = c.seq
 	c.entries.Delete(id)
 }
 
 func (c *repeaterCache) prune(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.entries.Range(func(id uint, e cachedRepeater) bool {
 		if now.Sub(e.at) > lookup.Idle {
 			c.entries.Delete(id)
+			delete(c.gens, id)
 		}
 		return true
 	})
@@ -138,7 +146,7 @@ func (h *Hub) cachedRepeater(id uint, wait bool) (*models.Repeater, error) {
 		}
 		return e.rpt, nil
 	}
-	gen := h.repeaters.generation()
+	gen := h.repeaters.generation(id)
 	load := func() (*models.Repeater, error) { return h.loadRepeater(id, gen) }
 	do := h.repeaters.flights.Do
 	if wait {
@@ -167,7 +175,7 @@ func (h *Hub) loadRepeater(id uint, gen uint64) (*models.Repeater, error) {
 }
 
 func (h *Hub) refreshRepeater(id uint, old cachedRepeater) {
-	_, err := h.loadRepeater(id, h.repeaters.generation())
+	_, err := h.loadRepeater(id, h.repeaters.generation(id))
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		slog.Error("Cannot reload a repeater, keeping the old one", "repeaterID", id, "error", err)
 		h.repeaters.entries.Compute(id, func(cur cachedRepeater, loaded bool) (cachedRepeater, xsync.ComputeOp) {
@@ -181,7 +189,7 @@ func (h *Hub) refreshRepeater(id uint, old cachedRepeater) {
 }
 
 func (h *Hub) reloadRepeater(id uint) {
-	if _, err := h.loadRepeater(id, h.repeaters.bump()); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := h.loadRepeater(id, h.repeaters.bump(id)); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		slog.Error("Cannot reload a repeater", "repeaterID", id, "error", err)
 		h.repeaters.drop(id)
 	}

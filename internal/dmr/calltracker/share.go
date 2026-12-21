@@ -87,6 +87,7 @@ type voiceDelta struct {
 	SubKind       string    `json:"sub_kind,omitempty"`
 	Codec         string    `json:"codec,omitempty"`
 	Mode          int       `json:"mode,omitempty"`
+	Recoded       bool      `json:"recoded,omitempty"`
 	MissedMS      int       `json:"missed_ms,omitempty"`
 	SentAMBE      int       `json:"sent_ambe,omitempty"`
 	SentCodec2    int       `json:"sent_codec2,omitempty"`
@@ -99,6 +100,7 @@ type given struct {
 	errors               int
 	data                 int
 	missed, ambe, codec2 int
+	codec                string
 	from                 time.Time
 }
 
@@ -433,6 +435,7 @@ func (r *row) delta() voiceDelta {
 		SubKind:       c.SubKind,
 		Codec:         c.Codec,
 		Mode:          c.Codec2Mode,
+		Recoded:       r.given.codec != "" && c.Codec != r.given.codec,
 		MissedMS:      c.MissedMS - r.given.missed,
 		SentAMBE:      c.SentAMBE - r.given.ambe,
 		SentCodec2:    c.SentCodec2 - r.given.codec2,
@@ -447,7 +450,7 @@ func (r *row) delta() voiceDelta {
 
 func (r *row) markGiven() {
 	c := r.call
-	r.given = given{packets: c.TotalPackets, lost: c.LostSequences, bits: c.TotalBits, errors: c.TotalErrors, data: len(c.CallData), missed: c.MissedMS, ambe: c.SentAMBE, codec2: c.SentCodec2, from: r.last}
+	r.given = given{packets: c.TotalPackets, lost: c.LostSequences, bits: c.TotalBits, errors: c.TotalErrors, data: len(c.CallData), missed: c.MissedMS, ambe: c.SentAMBE, codec2: c.SentCodec2, codec: c.Codec, from: r.last}
 }
 
 func mergeVoice(tmpl *models.Call, base *models.Call, start time.Time, parts []voiceDelta) models.Call {
@@ -503,6 +506,8 @@ func mergeVoice(tmpl *models.Call, base *models.Call, start time.Time, parts []v
 			out.SubKind = d.SubKind
 		}
 		switch {
+		case d.Recoded:
+			out.Codec, out.Codec2Mode = d.Codec, d.Mode
 		case out.Codec == "" && d.Codec != "":
 			out.Codec, out.Codec2Mode = d.Codec, d.Mode
 		case out.Codec == d.Codec && out.Codec2Mode == 0:
@@ -1004,6 +1009,7 @@ func (s *shard) adoptMerged(r *row, out, tmpl *models.Call) {
 		missed:  shifted(g.missed, out.MissedMS, tmpl.MissedMS),
 		ambe:    shifted(g.ambe, out.SentAMBE, tmpl.SentAMBE),
 		codec2:  shifted(g.codec2, out.SentCodec2, tmpl.SentCodec2),
+		codec:   g.codec,
 		from:    g.from,
 	}
 }

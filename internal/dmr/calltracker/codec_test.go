@@ -98,3 +98,30 @@ func TestTrackCodec2ModeAfterTheEnd(t *testing.T) {
 		}, 5*time.Second, 20*time.Millisecond, "the Codec2 mode found after the end of the call is saved")
 	})
 }
+
+// TestTrackCodecDecidedAfterTheEnd records the codec that the hub decided
+// from the embedded LC of a call whose Voice LC Header was lost, after the
+// tracker took the terminator of the call with the codec of its timeslot,
+// as a starved hub worker does.
+func TestTrackCodecDecidedAfterTheEnd(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		one, _, database := newReplicas(t)
+
+		s := newSender(t, one, userA, tgID, true, 7103)
+		burst := s.send(dmrconst.FrameVoiceSync, 0, layer2.RawBurst{})
+		one.VoiceCodec(t.Context(), burst, models.CodecAMBE, 0)
+		time.Sleep(150 * time.Millisecond)
+		s.send(dmrconst.FrameDataSync, uint(dmrconst.DTypeVoiceTerm), layer2.RawBurst{})
+
+		c := waitDone(t, one, database, 1)[0]
+		assert.Equal(t, models.CodecAMBE, c.Codec)
+
+		one.VoiceCodec(t.Context(), burst, models.CodecCodec2, 2400)
+		bubble.Eventually(t, func() bool {
+			one.Flush()
+			var got models.Call
+			return database.First(&got, c.ID).Error == nil && got.Codec == models.CodecCodec2 && got.Codec2Mode == 2400
+		}, 5*time.Second, 20*time.Millisecond, "the codec decided after the end of the call is saved")
+	})
+}

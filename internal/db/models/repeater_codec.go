@@ -42,7 +42,7 @@ func TalkgroupRepeaterIDs(db *gorm.DB, tg uint) ([]uint, error) {
 }
 
 // Codec2RepeaterIDs returns the IDs of the repeaters with a timeslot that
-// SlotCodec makes Codec2.
+// SlotCodec makes Codec2, in ascending order.
 func Codec2RepeaterIDs(db *gorm.DB) ([]uint, error) {
 	var ids []uint
 	err := db.Model(&Repeater{}).
@@ -50,7 +50,7 @@ func Codec2RepeaterIDs(db *gorm.DB) ([]uint, error) {
 		Where(db.Where("ts1_codec = ? OR ts2_codec = ?", CodecCodec2, CodecCodec2).
 			Or("ts1_codec = ? AND ts1_heard_codec = ?", CodecSettingAuto, CodecCodec2).
 			Or("ts2_codec = ? AND ts2_heard_codec = ?", CodecSettingAuto, CodecCodec2)).
-		Pluck("id", &ids).Error
+		Order("id").Pluck("id", &ids).Error
 	if err != nil {
 		return nil, fmt.Errorf("listing the repeaters with a Codec2 timeslot: %w", err)
 	}

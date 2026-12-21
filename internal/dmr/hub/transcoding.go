@@ -280,8 +280,9 @@ func groupTargetSlot(rpt *models.Repeater, packet *models.Packet) (slot bool, ok
 }
 
 // copyMode returns the Codec2 mode for the copy of an AMBE call: the mode
-// last heard on the first Codec2 timeslot that takes it, Mode2400 when
-// none was heard. All Codec2 targets of a call share one copy.
+// last heard on the Codec2 timeslot that takes it of the repeater with the
+// lowest ID, Mode2400 when none was heard. All Codec2 targets of a call
+// share one copy.
 func (h *Hub) copyMode(ctx context.Context, packet *models.Packet) codec2.Mode {
 	if !packet.GroupCall {
 		if rpt, ok := h.privateTargetRepeater(ctx, *packet); ok {

@@ -571,12 +571,13 @@ func leaseKey(id uint) string {
 // replica holds it.
 func (m *Manager) hold(ctx context.Context, id uint) bool {
 	key := leaseKey(id)
-	if v, err := m.d.KV.Get(ctx, key); err == nil && string(v) == m.d.Instance {
-		if err := m.d.KV.Expire(ctx, key, m.d.Timing.Lease); err != nil {
-			slog.Error("Plugins: cannot keep the lease of a plugin", "plugin", id, "error", err)
-			m.holds[id] = false
-			return false
-		}
+	renewed, err := m.d.KV.ExpireIfEqual(ctx, key, []byte(m.d.Instance), m.d.Timing.Lease)
+	if err != nil {
+		slog.Error("Plugins: cannot keep the lease of a plugin", "plugin", id, "error", err)
+		m.holds[id] = false
+		return false
+	}
+	if renewed {
 		m.holds[id] = true
 		return true
 	}

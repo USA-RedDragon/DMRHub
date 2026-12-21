@@ -19,7 +19,10 @@
 
 package inside
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // LeaseKey is leaseKey for the tests.
 func LeaseKey(id uint) string {
@@ -30,4 +33,9 @@ func LeaseKey(id uint) string {
 // time on its clock at which the pass started.
 func OnReconcile(m *Manager, fn func(time.Time)) {
 	m.reconciled.Store(&fn)
+}
+
+// Hold is hold for the tests.
+func Hold(ctx context.Context, m *Manager, id uint) bool {
+	return m.hold(ctx, id)
 }

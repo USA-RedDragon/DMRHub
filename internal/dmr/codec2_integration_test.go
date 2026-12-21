@@ -684,15 +684,7 @@ func TestCodec2Parrot(t *testing.T) {
 		sent := cc.tx.packets(stream)
 		sendC2(t, n.talker.SendDMRD, sent)
 
-		var reply []models.Packet
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			got := ofCall(n.talker.Drain(time.Second), c2Parrot, c2Talker)
-			reply = append(reply, got...)
-			if len(reply) > 0 && len(got) == 0 {
-				break
-			}
-		}
+		reply := parrotReply(n.talker, c2Parrot, c2Talker)
 		require.Len(t, reply, 1+6*3+1, "reply packets")
 
 		want := cc.lc

@@ -381,6 +381,14 @@ type drainer interface {
 	Drain(time.Duration) []models.Packet
 }
 
+// parrotReply reads the reply of the parrot, a call from the parrot to the
+// caller, until its terminator comes. The parrot plays the reply at the pace
+// of a radio, so a stall in the hub or its database only delays it.
+func parrotReply(c drainer, parrot, caller uint32) []models.Packet {
+	got := drainUntil(callEnded(call{src: parrot, dst: caller}), c)
+	return ofCall(got[0], uint(parrot), uint(caller))
+}
+
 func drainUntil(done func([][]models.Packet) bool, clients ...drainer) [][]models.Packet {
 	out := make([][]models.Packet, len(clients))
 	deadline := time.Now().Add(deliverWait)

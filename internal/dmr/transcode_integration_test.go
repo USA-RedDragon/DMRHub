@@ -622,15 +622,7 @@ func TestTranscodingParrotWithoutHeader(t *testing.T) {
 		sent := cc.tx.packets(stream)[1:]
 		sendC2(t, n.c2.SendDMRD, sent)
 
-		var reply []models.Packet
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			got := ofCall(n.c2.Drain(time.Second), parrotID, tcTalker)
-			reply = append(reply, got...)
-			if len(reply) > 0 && len(got) == 0 {
-				break
-			}
-		}
+		reply := parrotReply(n.c2, uint32(parrotID), tcTalker)
 		require.Greater(t, len(reply), 2, "reply packets")
 
 		want := cc.lc

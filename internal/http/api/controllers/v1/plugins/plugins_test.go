@@ -20,6 +20,7 @@
 package plugins_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -27,11 +28,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/USA-RedDragon/DMRHub/internal/clock"
 	"github.com/USA-RedDragon/DMRHub/internal/config"
 	"github.com/USA-RedDragon/DMRHub/internal/db/models"
+	dmrhttp "github.com/USA-RedDragon/DMRHub/internal/http"
 	"github.com/USA-RedDragon/DMRHub/internal/http/api/apimodels"
 	"github.com/USA-RedDragon/DMRHub/internal/kv"
 	"github.com/USA-RedDragon/DMRHub/internal/plugins"
+	"github.com/USA-RedDragon/DMRHub/internal/plugins/wasm"
 	"github.com/USA-RedDragon/DMRHub/internal/testutils"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -47,9 +51,22 @@ type env struct {
 	admin  testutils.CookieJar
 }
 
+// newEngine returns an engine that checks the uploads of a test on a clock
+// that does not move, so that the time a plugin needs to start in wazero's
+// interpreter under the race detector on a loaded machine does not end its
+// wait for the hello.
+func newEngine(t *testing.T) *wasm.Engine {
+	t.Helper()
+	l := wasm.DefaultLimits()
+	l.Clock = clock.NewFake(time.Now())
+	e := wasm.NewCachedEngine(l)
+	t.Cleanup(func() { _ = e.Close(context.Background()) })
+	return e
+}
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	router, tdb, err := testutils.CreateTestDBRouterWithOptions(func(c *config.Config) {
+	router, tdb, err := testutils.CreateTestDBRouterWithHTTPOptions([]dmrhttp.Option{dmrhttp.WithPluginEngine(newEngine(t))}, func(c *config.Config) {
 		c.HTTP.CanonicalHost = "https://dmrhub.example.org"
 		c.DMR.Plugins.Enabled = true
 		c.DMR.Plugins.Port = 3006

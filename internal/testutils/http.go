@@ -294,6 +294,12 @@ type ConfigOption func(*config.Config)
 // config overrides. This is useful for testing behavior when specific features
 // (e.g. OpenBridge, IPSC) are disabled.
 func CreateTestDBRouterWithOptions(opts ...ConfigOption) (*gin.Engine, *TestDB, error) {
+	return CreateTestDBRouterWithHTTPOptions(nil, opts...)
+}
+
+// CreateTestDBRouterWithHTTPOptions is CreateTestDBRouterWithOptions for a
+// router that also takes the options httpOpts, such as http.WithPluginEngine.
+func CreateTestDBRouterWithHTTPOptions(httpOpts []http.Option, opts ...ConfigOption) (*gin.Engine, *TestDB, error) {
 	var t TestDB
 	defConfig, err := configulator.New(config.ConfigSchema()).Default()
 	if err != nil {
@@ -366,7 +372,7 @@ func CreateTestDBRouterWithOptions(opts ...ConfigOption) (*gin.Engine, *TestDB, 
 	ready.Store(true)
 
 	t.conns = websocket.NewConns()
-	return http.CreateRouter(ctx, &defConfig, dmrHub, t.database, ps, ready, nil, "test", "deadbeef", http.WithKV(kvStore), http.WithWebsockets(t.conns)), &t, nil
+	return http.CreateRouter(ctx, &defConfig, dmrHub, t.database, ps, ready, nil, "test", "deadbeef", append([]http.Option{http.WithKV(kvStore), http.WithWebsockets(t.conns)}, httpOpts...)...), &t, nil
 }
 
 // ReplicaRouter returns the router of a second copy of the app on the

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/DMRHub/internal/db/models"
+	"github.com/USA-RedDragon/DMRHub/internal/kv"
 )
 
 // HoldSource keeps the routing worker of the source slot of packet from
@@ -185,3 +186,21 @@ func (h *Hub) PromptQueued(repeater uint, slot2 bool) bool {
 // SightedStreamTTL is sightedStreamTTL, the time between two prunes of the
 // streams that idled.
 const SightedStreamTTL = sightedStreamTTL
+
+// NewClaimHub returns a hub that has only the KV store k, to check
+// SharedClaim.
+func NewClaimHub(k kv.KV) *Hub {
+	return &Hub{kv: k}
+}
+
+// SharedClaim is sharedClaim for stream and src, as the source of
+// repeater on server, and returns the server and repeater of the owner.
+func (h *Hub) SharedClaim(ctx context.Context, stream, src uint, server string, repeater uint, owned bool, ttl time.Duration) (string, uint, error) {
+	owner, err := h.sharedClaim(ctx, claimKey{stream: stream, src: src}, streamSource{server: server, repeater: repeater}, owned, ttl)
+	return owner.server, owner.repeater, err
+}
+
+// ClaimKey is the KV key of the claim of stream from src.
+func ClaimKey(stream, src uint) string {
+	return claimKey{stream: stream, src: src}.kvKey()
+}

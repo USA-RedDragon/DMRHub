@@ -241,6 +241,11 @@ func (c *claimSlowFor) Expire(ctx context.Context, key string, ttl time.Duration
 	return c.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
 }
 
+func (c *claimSlowFor) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	c.slow(key)
+	return c.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 // claimHungFor holds the KV calls for the stream claims of streams until
 // their context ends, as a KV store that does not answer does. Each held
 // call sends its stream on asked when asked is not nil.
@@ -285,6 +290,13 @@ func (c *claimHungFor) Expire(ctx context.Context, key string, ttl time.Duration
 		return ctx.Err() //nolint:wrapcheck
 	}
 	return c.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
+}
+
+func (c *claimHungFor) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	if c.hung(ctx, key) {
+		return false, ctx.Err() //nolint:wrapcheck
+	}
+	return c.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
 }
 
 // TestTheNextStreamWaitsForTheClaimOfTheLastOne starts a stream whose

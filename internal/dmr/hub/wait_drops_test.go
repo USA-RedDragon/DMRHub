@@ -192,6 +192,13 @@ func (k *timingOutKV) Expire(ctx context.Context, key string, ttl time.Duration)
 	return k.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
 }
 
+func (k *timingOutKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	if err := k.fail("expire", key); err != nil {
+		return false, err
+	}
+	return k.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 func TestABurstThatAStreamClaimCheckTimedOutOnIsCountedAsAClaimWait(t *testing.T) { //nolint:paralleltest
 	synctest.Test(t, func(t *testing.T) {
 		timing := &timingOutKV{prefix: "dmrhub:stream_claim:"}

@@ -126,6 +126,11 @@ func (k slowRedisKV) Expire(ctx context.Context, key string, ttl time.Duration) 
 	return k.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
 }
 
+func (k slowRedisKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	k.s.wait(k.s.holdsKey(key), key)
+	return k.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 func (k slowRedisKV) Delete(ctx context.Context, key string) error {
 	k.s.wait(k.s.holdsKey(key), key)
 	return k.KV.Delete(ctx, key) //nolint:wrapcheck

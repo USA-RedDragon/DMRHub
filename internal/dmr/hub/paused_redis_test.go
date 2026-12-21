@@ -111,6 +111,13 @@ func (p *pausedKV) Expire(ctx context.Context, key string, ttl time.Duration) er
 	return p.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
 }
 
+func (p *pausedKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	if p.stalls(key) {
+		return false, errPausedKV
+	}
+	return p.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 // TestAPausedRedisLosesNoSighting hears 300 radios on a trusted repeater
 // while every call on the records of where they were heard waits and
 // fails, as a paused Redis makes it. The worker that takes the sightings

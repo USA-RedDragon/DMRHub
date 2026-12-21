@@ -82,6 +82,11 @@ func (s *slowKV) Expire(ctx context.Context, key string, ttl time.Duration) erro
 	return s.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
 }
 
+func (s *slowKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	s.wait()
+	return s.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 func (s *slowKV) SetNX(ctx context.Context, key string, value string, ttl time.Duration) (bool, error) {
 	if s.on.Load() {
 		s.mu.Lock()

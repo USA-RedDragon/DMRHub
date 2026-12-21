@@ -432,8 +432,10 @@ func (h *Hub) sharedClaim(ctx context.Context, key claimKey, src streamSource, o
 		return streamSource{}, errNoClaimStore
 	}
 	k := key.kvKey()
-	if owned && h.kv.Expire(ctx, k, ttl) == nil {
-		return src, nil
+	if owned {
+		if renewed, err := h.kv.ExpireIfEqual(ctx, k, []byte(src.String()), ttl); err == nil && renewed {
+			return src, nil
+		}
 	}
 	for range 2 {
 		set, err := h.kv.SetNX(ctx, k, src.String(), ttl)
@@ -448,8 +450,10 @@ func (h *Hub) sharedClaim(ctx context.Context, key claimKey, src streamSource, o
 			continue
 		}
 		owner := parseStreamSource(string(v))
-		if owner == src && h.kv.Expire(ctx, k, ttl) != nil {
-			continue
+		if owner == src {
+			if renewed, err := h.kv.ExpireIfEqual(ctx, k, []byte(src.String()), ttl); err != nil || !renewed {
+				continue
+			}
 		}
 		return owner, nil
 	}

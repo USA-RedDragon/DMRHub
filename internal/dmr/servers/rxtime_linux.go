@@ -32,7 +32,9 @@ import (
 const RxOOBLen = 64
 
 // StampArrivals asks the kernel to stamp each packet that c gets with the
-// time it came, and reports whether it does.
+// time it came, in nanoseconds, or else in microseconds, as under QEMU
+// user emulation, which passes on only the latter, and reports whether it
+// does.
 func StampArrivals(c *net.UDPConn) bool {
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -41,6 +43,9 @@ func StampArrivals(c *net.UDPConn) bool {
 	var serr error
 	if err := raw.Control(func(fd uintptr) {
 		serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_TIMESTAMPNS, 1)
+		if serr != nil {
+			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_TIMESTAMP, 1)
+		}
 	}); err != nil {
 		return false
 	}
@@ -55,18 +60,27 @@ func Arrival(oob []byte) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	for _, m := range msgs {
-		if m.Header.Level != syscall.SOL_SOCKET || m.Header.Type != syscall.SCM_TIMESTAMPNS {
+		if m.Header.Level != syscall.SOL_SOCKET {
+			continue
+		}
+		var unit int64
+		switch m.Header.Type {
+		case syscall.SCM_TIMESTAMPNS:
+			unit = 1
+		case syscall.SCM_TIMESTAMP:
+			unit = int64(time.Microsecond)
+		default:
 			continue
 		}
 		switch len(m.Data) {
 		case 16:
 			sec := int64(binary.NativeEndian.Uint64(m.Data[:8]))  //nolint:gosec // a time_t
-			nsec := int64(binary.NativeEndian.Uint64(m.Data[8:])) //nolint:gosec // a time_t
-			return time.Unix(sec, nsec), true
+			frac := int64(binary.NativeEndian.Uint64(m.Data[8:])) //nolint:gosec // a time_t
+			return time.Unix(sec, frac*unit), true
 		case 8:
 			sec := int64(int32(binary.NativeEndian.Uint32(m.Data[:4])))  //nolint:gosec // a 32-bit time_t
-			nsec := int64(int32(binary.NativeEndian.Uint32(m.Data[4:]))) //nolint:gosec // a 32-bit time_t
-			return time.Unix(sec, nsec), true
+			frac := int64(int32(binary.NativeEndian.Uint32(m.Data[4:]))) //nolint:gosec // a 32-bit time_t
+			return time.Unix(sec, frac*unit), true
 		}
 	}
 	return time.Time{}, false

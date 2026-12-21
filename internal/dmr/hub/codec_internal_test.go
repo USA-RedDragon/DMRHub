@@ -94,3 +94,34 @@ func TestLateBurstsKeepTheCodecOfTheCall(t *testing.T) {
 		assert.Equal(t, uint8(transcode.CodecCodec2), observe(term), "a terminator of a forgotten stream did not take the codec of its LC")
 	})
 }
+
+// TestATranscoderOutlivesTheIdleTimeWhileABurstWaitsForRouting holds a
+// burst of a call in the queue of its routing worker for longer than
+// StreamIdle, as a worker that stalls on a slow database does. The
+// transcoder of the call must still run then, or the next burst gets a
+// new Codec2 encoder with no state of the call.
+func TestATranscoderOutlivesTheIdleTimeWhileABurstWaitsForRouting(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub(nil, nil, nil, nil)
+		t.Cleanup(func() { h.Stop(context.Background()) })
+		h.SetAMBEServers([]transcode.ServerConfig{{Addr: "127.0.0.1:1"}})
+		st, err := h.transcoder.NewStream(transcode.CodecAMBE, transcode.CodecCodec2, 0)
+		require.NoError(t, err)
+		tx := h.startTranscoder(t.Context(), st, lateStream)
+
+		h.queueRouting(lateStream, 1)
+		time.Sleep(3 * StreamIdle)
+		tx.mu.Lock()
+		closed := tx.closed
+		tx.mu.Unlock()
+		assert.False(t, closed, "the transcoder ended while a burst of its call waited for routing")
+
+		h.queueRouting(lateStream, -1)
+		time.Sleep(2 * StreamIdle)
+		tx.mu.Lock()
+		closed = tx.closed
+		tx.mu.Unlock()
+		assert.True(t, closed, "the transcoder of an idle call did not end")
+	})
+}

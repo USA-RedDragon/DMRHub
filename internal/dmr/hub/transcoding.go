@@ -125,7 +125,7 @@ func (h *Hub) prepareCopy(ctx context.Context, packet *models.Packet, sc *stream
 			sc.need = false
 			return nil, nil
 		}
-		tx = h.startTranscoder(ctx, st)
+		tx = h.startTranscoder(ctx, st, packet.StreamID)
 		tx.reserve()
 		sc.setTranscoder(tx)
 	}
@@ -417,6 +417,7 @@ type transcoder struct {
 	quit   chan struct{}
 	once   sync.Once
 	marked bool
+	stream uint
 
 	mu      sync.Mutex
 	pending int
@@ -430,8 +431,8 @@ type transcodeJob struct {
 	ticket   *copyTicket
 }
 
-func (h *Hub) startTranscoder(ctx context.Context, st *transcode.Stream) *transcoder {
-	t := &transcoder{h: h, st: st, in: make(chan transcodeJob, queueLen(st.Budget())), quit: make(chan struct{})}
+func (h *Hub) startTranscoder(ctx context.Context, st *transcode.Stream, stream uint) *transcoder {
+	t := &transcoder{h: h, st: st, stream: stream, in: make(chan transcodeJob, queueLen(st.Budget())), quit: make(chan struct{})}
 	h.transcoders.Add()
 	h.calls.Add()
 	runCtx := context.WithoutCancel(ctx)
@@ -484,11 +485,12 @@ func (t *transcoder) stop() {
 }
 
 // idleEnd ends the transcoder after StreamIdle without a burst, unless a
-// burst is on its way.
+// burst is on its way, or waits for routing, as a routing worker that
+// stalls on a slow database leaves it.
 func (t *transcoder) idleEnd() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.pending > 0 || len(t.in) > 0 {
+	if t.pending > 0 || len(t.in) > 0 || t.h.streamInRouting(t.stream) {
 		return false
 	}
 	t.closed = true

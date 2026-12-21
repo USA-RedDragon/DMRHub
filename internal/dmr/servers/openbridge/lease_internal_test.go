@@ -231,6 +231,13 @@ func (p *pausedKV) Expire(ctx context.Context, key string, ttl time.Duration) er
 	return p.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
 }
 
+func (p *pausedKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	if p.paused.Load() {
+		return false, errPausedRedis
+	}
+	return p.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 // TestTheHolderSendsUntilItsLeaseRunsOutInARedisOutage pauses Redis while
 // a replica holds the egress lease. No other replica can take the lease
 // before it expires, so the holder must keep sending until EgressLeaseTTL
@@ -347,9 +354,59 @@ func (l *lapsingKV) Get(ctx context.Context, key string) ([]byte, error) {
 	return l.KV.Get(ctx, key) //nolint:wrapcheck
 }
 
-func (l *lapsingKV) Expire(ctx context.Context, key string, ttl time.Duration) error {
+func (l *lapsingKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
 	l.runOut(ctx, "expire", key)
-	return l.KV.Expire(ctx, key, ttl) //nolint:wrapcheck
+	return l.KV.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
+// takingKV lets another replica take the egress lease right before the
+// next renewal of it, once the lease has run out, as when a renewal comes
+// late and the other replica's SetNX comes in between the steps.
+type takingKV struct {
+	kv.KV
+	taker string
+	take  atomic.Bool
+}
+
+func (k *takingKV) Get(ctx context.Context, key string) ([]byte, error) {
+	v, err := k.KV.Get(ctx, key)
+	if key == egressLeaseKey && k.take.CompareAndSwap(true, false) {
+		_ = k.Delete(ctx, key)
+		_, _ = k.SetNX(ctx, key, k.taker, EgressLeaseTTL/2)
+	}
+	return v, err //nolint:wrapcheck
+}
+
+// TestAHolderWhoseLeaseWasTakenInARenewalDoesNotExtendIt lets another
+// replica take the egress lease after the holder read it and before its
+// renewal. The renewal must not extend the other replica's lease, and the
+// holder must not report that it holds it, or two replicas send.
+func TestAHolderWhoseLeaseWasTakenInARenewalDoesNotExtendIt(t *testing.T) {
+	t.Parallel()
+	cfg, err := configulator.New(config.ConfigSchema()).Default()
+	require.NoError(t, err)
+	ctx := context.Background()
+	fake := clock.NewFake(time.Unix(0, 0))
+	store, err := kv.MakeKV(ctx, &cfg, kv.WithoutCallBound(), kv.WithClock(fake))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	taking := &takingKV{KV: store, taker: "b-lease"}
+	s := &Server{clock: fake, kv: taking, id: "a"}
+	held, err := s.tryLease(ctx)
+	require.NoError(t, err)
+	require.True(t, held)
+
+	taking.take.Store(true)
+	held, err = s.tryLease(ctx)
+	require.False(t, taking.take.Load(), "the other replica did not take the lease")
+	assert.False(t, held, "the holder reports the lease of another replica as its own")
+	assert.ErrorIs(t, err, errTakenElsewhere)
+	v, err := store.Get(ctx, egressLeaseKey)
+	require.NoError(t, err)
+	assert.Equal(t, "b-lease", string(v))
+	fake.Advance(EgressLeaseTTL/2 + time.Millisecond)
+	_, err = store.Get(ctx, egressLeaseKey)
+	assert.ErrorIs(t, err, kv.ErrNotFound, "the holder extended the lease of another replica")
 }
 
 // TestAHolderWhoseLeaseRunsOutInARenewalKeepsSending lets the egress lease

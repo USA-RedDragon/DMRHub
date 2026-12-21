@@ -202,14 +202,16 @@ func (s *Server) tryLease(ctx context.Context) (bool, error) {
 		if string(v) != s.leaseValue() {
 			return false, errTakenElsewhere
 		}
-		err = s.kv.Expire(ctx, egressLeaseKey, EgressLeaseTTL)
-		if errors.Is(err, kv.ErrNotFound) && again {
-			continue
-		}
+		renewed, err := s.kv.ExpireIfEqual(ctx, egressLeaseKey, []byte(s.leaseValue()), EgressLeaseTTL)
 		if err != nil {
 			return false, fmt.Errorf("renewing the lease: %w", err)
 		}
-		return true, nil
+		if renewed {
+			return true, nil
+		}
+		if !again {
+			return false, nil
+		}
 	}
 }
 

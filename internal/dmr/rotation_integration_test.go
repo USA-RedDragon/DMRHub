@@ -40,7 +40,6 @@ import (
 const (
 	rotationBursts   = 200
 	rotationInterval = 60 * time.Millisecond
-	rotationDrain    = 8 * time.Second
 )
 
 // rotationCall is a call that the test keeps up through the rotations.
@@ -376,11 +375,11 @@ func TestRotationMidCall(t *testing.T) {
 		testutils.Fronts{MMDVM: fronts.MMDVM, IPSC: fronts.IPSC}.Add(t, c)
 		t.Logf("%s: the first replica stops", time.Since(start).Round(time.Millisecond))
 		aStops := time.Now()
-		a.Terminate(t, regA, fronts, rotationDrain)
+		a.Terminate(t, regA, fronts)
 		fronts.WebTransport.Add(t, c.WebTransportAddr)
 		t.Logf("%s: the first replica stopped, the second stops", time.Since(start).Round(time.Millisecond))
 		bStops := time.Now()
-		b.Terminate(t, regB, fronts, rotationDrain)
+		b.Terminate(t, regB, fronts)
 		t.Logf("%s: the second replica stopped", time.Since(start).Round(time.Millisecond))
 		calls.Wait()
 		awaitBursts(talkerA.Heard, rotationBursts, one.stream)

@@ -22,10 +22,8 @@ package testutils
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/USA-RedDragon/DMRHub/internal/dmr/servers"
-	"github.com/USA-RedDragon/DMRHub/internal/dmr/servers/manager"
 )
 
 // Fronts are the UDPFronts of the protocols of a test. A nil front is a
@@ -57,16 +55,20 @@ func (f Fronts) each(r *Replica, fn func(*UDPFront, string)) {
 // Terminate stops r as a rolling restart stops a pod of DMRHub: r marks
 // itself as draining, as DMRHub does at once at SIGTERM; the fronts drain
 // it, as Envoy Gateway does for a pod that terminates, which takes longer;
-// r drains for at most timeout and stops with a handoff, as when other
-// replicas run; then the fronts remove it, as the pod is gone. reg is the
-// registry of r, from Register.
-func (r *Replica) Terminate(t *testing.T, reg *servers.InstanceRegistry, f Fronts, timeout time.Duration) {
+// r drains until every repeater, peer and browser hotspot of it moved to
+// another replica, and stops with a handoff, as when other replicas run;
+// then the fronts remove it, as the pod is gone. reg is the registry of r,
+// from Register. The drain waits for the moves rather than for the drain
+// timeout of DMRHub, which a slow machine spends before a browser hotspot
+// can open its new session.
+func (r *Replica) Terminate(t *testing.T, reg *servers.InstanceRegistry, f Fronts) {
 	t.Helper()
 	ctx := context.Background()
 	reg.MarkDraining(ctx)
 	f.each(r, func(front *UDPFront, addr string) { front.Drain(addr) })
 	r.MMDVMServer.DrainWebTransport(ctx)
-	manager.New(manager.Deps{Hub: r.Hub}).Drain(ctx, reg, timeout)
+	r.Hub.MarkLeaving()
+	r.Hub.WaitMoved(ctx)
 	r.Hub.StartDraining()
 	r.Hub.WaitForCalls()
 	graceful := reg.OtherServingInstanceExists(ctx)

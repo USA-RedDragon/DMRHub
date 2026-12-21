@@ -88,7 +88,7 @@ func TestTerminateLosesNoInboundBurst(t *testing.T) {
 		var calls sync.WaitGroup
 		call.runN(t, &calls, bursts)
 		<-reached
-		a.Terminate(t, regA, fronts, rotationDrain)
+		a.Terminate(t, regA, fronts)
 		calls.Wait()
 		require.Equal(t, 1, fronts.MMDVM.Moves(), "the talking repeater did not move to the other replica")
 		require.Zero(t, talker.Downs(), "the talking repeater lost its session")

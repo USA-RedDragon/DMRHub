@@ -315,13 +315,16 @@ func TestTheBuiltinPluginsRunWithTheirIDs(t *testing.T) {
 
 func TestTheMailboxStaysOffUntilAnAdminGivesItAnID(t *testing.T) {
 	t.Parallel()
-	c := newCluster(t)
+	fake := clock.NewFake(time.Now())
+	c := newClusterOn(t, fake)
 	r := c.replica(t, "a", engine, true)
+	await(func() bool { return len(r.passes) >= 2 }, r.passed)
 	passes := watchPasses(r)
 	mailbox := builtinOf(t, c, "mailbox")
 	assert.False(t, mailbox.Enabled, "the mailbox starts off")
 	assert.Empty(t, mailbox.Ranges)
-	passedSince(t, passes, c.now())
+	fake.Advance(fast().Renew)
+	passedSince(t, passes, fake.Now())
 	_, running := r.m.Running()[mailbox.ID]
 	assert.False(t, running, "an off plugin does not run")
 	assert.False(t, online(t, c, mailbox.ID))

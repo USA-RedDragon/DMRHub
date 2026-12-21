@@ -289,11 +289,12 @@ func (g *Gateway) refresh(ctx context.Context) {
 }
 
 func (g *Gateway) holdLease(ctx context.Context) bool {
-	if v, err := g.kv.Get(ctx, leaseKey); err == nil && string(v) == g.id {
-		if err := g.kv.Expire(ctx, leaseKey, leaseTTL); err != nil {
-			slog.Error("APRS-IS: cannot keep the lease", "error", err)
-			return false
-		}
+	renewed, err := g.kv.ExpireIfEqual(ctx, leaseKey, []byte(g.id), leaseTTL)
+	if err != nil {
+		slog.Error("APRS-IS: cannot keep the lease", "error", err)
+		return false
+	}
+	if renewed {
 		return true
 	}
 	ok, err := g.kv.SetNX(ctx, leaseKey, g.id, leaseTTL)

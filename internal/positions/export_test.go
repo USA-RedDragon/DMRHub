@@ -58,3 +58,8 @@ func ID(g *Gateway) string {
 func Release(ctx context.Context, g *Gateway) {
 	g.release(ctx)
 }
+
+// Refresh is refresh.
+func Refresh(ctx context.Context, g *Gateway) {
+	g.refresh(ctx)
+}

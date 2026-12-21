@@ -108,17 +108,30 @@ func (ls *leases) take(ctx context.Context) (*lease, bool) {
 	return nil, false
 }
 
-// renew keeps the lease for another LeaseTTL, at most every LeaseTTL/3.
-func (l *lease) renew(ctx context.Context) {
+// renew keeps the lease for another LeaseTTL, at most every LeaseTTL/3. A
+// lease that ran out is taken again when its key is free. It reports false
+// when the call no longer holds its place, as another call took it.
+func (l *lease) renew(ctx context.Context) bool {
 	if l.ls.kv == nil || time.Since(l.renewed) < LeaseTTL/3 {
-		return
+		return true
 	}
 	l.renewed = time.Now()
 	ctx, cancel := context.WithTimeout(ctx, kvTimeout)
 	defer cancel()
-	if err := l.ls.kv.Expire(ctx, l.key, LeaseTTL); err != nil {
+	ok, err := l.ls.kv.ExpireIfEqual(ctx, l.key, []byte(l.token), LeaseTTL)
+	if err != nil {
 		slog.Warn("Cannot renew the hold of an AMBE server", "error", err)
+		return true
 	}
+	if ok {
+		return true
+	}
+	ok, err = l.ls.kv.SetNX(ctx, l.key, l.token, LeaseTTL)
+	if err != nil {
+		slog.Warn("Cannot renew the hold of an AMBE server", "error", err)
+		return true
+	}
+	return ok
 }
 
 // release gives the place back, unless it already went to another call.

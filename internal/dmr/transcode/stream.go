@@ -354,15 +354,30 @@ func (s *Stream) fillBurst(pos uint, slots [layer2.VoiceSlotsPerBurst][9]byte) l
 
 // hold gives the call its AMBE server at its first burst: the first one,
 // in order, that has room. It renews the hold at later bursts, and reports
-// false for a call that found every server busy.
+// false for a call that found every server busy. A call whose place went
+// to another call looks for a place again, and finds every server busy
+// when none has room.
 func (s *Stream) hold(ctx context.Context) bool {
 	if s.took {
-		if s.lease != nil {
-			s.lease.renew(ctx)
+		if s.lease != nil && !s.lease.renew(ctx) {
+			s.lease = nil
+			prev := s.srv
+			s.srv = nil
+			if !s.take(ctx) {
+				s.closeAMBE()
+				return false
+			}
+			if s.srv != prev {
+				s.closeAMBE()
+			}
 		}
 		return s.srv != nil
 	}
 	s.took = true
+	return s.take(ctx)
+}
+
+func (s *Stream) take(ctx context.Context) bool {
 	for _, srv := range s.servers {
 		if l, ok := srv.leases.take(ctx); ok {
 			s.srv, s.lease = srv, l

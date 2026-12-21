@@ -138,10 +138,19 @@ func TestOpenBridgeEgressFromOneReplica(t *testing.T) {
 		holder, err := stack.KV.Get(t.Context(), egressLeaseKey)
 		require.NoError(t, err)
 		require.NoError(t, leader.Stop(t.Context()))
-		if now, err := stack.KV.Get(t.Context(), egressLeaseKey); err == nil {
+		now, _ := stack.KV.Get(t.Context(), egressLeaseKey)
+		waitFor(t, "the other replica takes the egress lease", other.IsEgressLeader)
+		var taker []byte
+		waitFor(t, "the other replica holds the egress lease in the KV store", func() bool {
+			taker, err = stack.KV.Get(t.Context(), egressLeaseKey)
+			return err == nil
+		})
+		// A late renewal of the holder, as on a starved machine, can let the
+		// other replica take the lease before the stop; then the lease was
+		// not the stopped replica's to give up.
+		if string(holder) != string(taker) {
 			assert.NotEqual(t, string(holder), string(now), "the holder that stopped gives up the lease")
 		}
-		waitFor(t, "the other replica takes the egress lease", other.IsEgressLeader)
 		stream++
 		require.NoError(t, survivor.SendDMRD(makeGroupVoicePacket(1000001, 1, uint(stream), false)))
 		got := dataOf(r.peer.ReceiveBridges(deliverWait, func(b []testutils.ReceivedBridge) bool { return len(dataOf(b, stream)) > 0 }), stream)

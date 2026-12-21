@@ -1,0 +1,16 @@
+name: Grype
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  grype:
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    uses: USA-RedDragon/reusable-actions/.github/workflows/grype.yaml@fef388433a53bf1b66ba5f578496e5acd431bac5 # v2.0.42

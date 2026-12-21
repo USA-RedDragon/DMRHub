@@ -78,12 +78,18 @@ func loadLookups(t *testing.T, h *hub.Hub, talkgroups, radios []uint) {
 }
 
 // hear routes a data header of radio on repeater, and waits until the
-// record in the KV store of where the radio was heard has it.
+// record in the KV store of where the radio was heard has it, and the
+// virtual clock is past the millisecond of the sighting, so that the next
+// sighting is newer. The clock of a bubble stands still while the hub
+// stores the sighting.
 func hear(t *testing.T, h *hub.Hub, radio, repeater, stream uint) {
 	t.Helper()
 	loadLookups(t, h, nil, []uint{radio})
 	h.RoutePacket(context.Background(), dataHeader(radio, 1, repeater, stream), models.RepeaterTypeMMDVM)
-	bubble.Eventually(t, func() bool { return h.HeardLastOn(context.Background(), radio) == repeater }, 30*time.Second, 10*time.Millisecond, "the hub did not store that repeater %d heard radio %d", repeater, radio)
+	bubble.Eventually(t, func() bool {
+		on, at := h.HeardLastOnSince(context.Background(), radio)
+		return on == repeater && time.Now().UnixMilli() > at.UnixMilli()
+	}, 30*time.Second, 10*time.Millisecond, "the hub did not store that repeater %d heard radio %d", repeater, radio)
 }
 
 func TestHybridReachesAVisitorWhereverItWasHeard(t *testing.T) {

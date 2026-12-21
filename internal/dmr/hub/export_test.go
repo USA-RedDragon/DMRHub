@@ -102,6 +102,13 @@ func (h *Hub) HeardLastOn(ctx context.Context, radio uint) uint {
 	return h.heardRecord(ctx, radio).Any.Repeater
 }
 
+// HeardLastOnSince returns the last repeater that heard the radio, as the
+// KV store keeps it, or 0, and the time of that sighting.
+func (h *Hub) HeardLastOnSince(ctx context.Context, radio uint) (uint, time.Time) {
+	heard := h.heardRecord(ctx, radio).Any.heard()
+	return heard.repeater, heard.at
+}
+
 func (h *Hub) heardRecord(ctx context.Context, radio uint) lastHeard {
 	var rec lastHeard
 	v, err := h.kv.Get(ctx, lastHeardKey(radio))

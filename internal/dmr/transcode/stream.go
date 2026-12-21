@@ -369,6 +369,7 @@ func (s *Stream) hold(ctx context.Context) bool {
 			}
 			if s.srv != prev {
 				s.closeAMBE()
+				s.failing, s.stale = false, false
 			}
 		}
 		return s.srv != nil

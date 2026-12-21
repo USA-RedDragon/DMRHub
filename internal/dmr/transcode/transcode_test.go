@@ -22,7 +22,6 @@ package transcode_test
 import (
 	"context"
 	"math"
-	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -539,17 +538,17 @@ func checkDecoded(t *testing.T, slots [][9]byte, pcm [][160]int16) {
 	}
 }
 
+// unboundAddr is a loopback port below the ephemeral range, so no socket
+// that a parallel test binds on port 0 can take it and answer.
+const unboundAddr = "127.0.0.1:1"
+
 // TestUnreachableServerFailsFast points the service at a port where nothing
 // listens. Bursts come back with silence for the refusal of the port. A
 // stream that waited for an answer would give ReasonTimeout, after the
 // patientAttempt of each request.
 func TestUnreachableServerFailsFast(t *testing.T) {
 	t.Parallel()
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	require.NoError(t, err)
-	addr := conn.LocalAddr().String()
-	require.NoError(t, conn.Close())
-	svc := newService(t, addr)
+	svc := newService(t, unboundAddr)
 	in := call(t, voiceLC(t, transcode.Codec2FID), codec2Frames(t, codec2.Mode2400, 6*layer2.VoiceSlotsPerBurst))
 	st, err := svc.NewStream(transcode.CodecCodec2, transcode.CodecAMBE, codec2.ModeAuto)
 	require.NoError(t, err)

@@ -203,6 +203,57 @@ func TestKVDeleteIfEqualKeepsASetNXValueOfAnotherWriter(t *testing.T) {
 	})
 }
 
+func TestKVExpireIfEqualRenewsItsOwnValue(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, store kv.KV) {
+		ctx := context.Background()
+		ok, err := store.SetNX(ctx, "lease", "mine", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		before, err := kv.ExpiryOf(ctx, store, "lease")
+		require.NoError(t, err)
+		renewed, err := store.ExpireIfEqual(ctx, "lease", []byte("mine"), time.Hour)
+		require.NoError(t, err)
+		assert.True(t, renewed)
+		after, err := kv.ExpiryOf(ctx, store, "lease")
+		require.NoError(t, err)
+		assert.True(t, after.After(before.Add(30*time.Minute)), "the TTL did not grow")
+	})
+}
+
+func TestKVExpireIfEqualKeepsAValueThatAnotherWriterSet(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, store kv.KV) {
+		ctx := context.Background()
+		ok, err := store.SetNX(ctx, "lease", "theirs", time.Minute)
+		require.NoError(t, err)
+		require.True(t, ok)
+		before, err := kv.ExpiryOf(ctx, store, "lease")
+		require.NoError(t, err)
+		renewed, err := store.ExpireIfEqual(ctx, "lease", []byte("mine"), time.Hour)
+		require.NoError(t, err)
+		assert.False(t, renewed)
+		after, err := kv.ExpiryOf(ctx, store, "lease")
+		require.NoError(t, err)
+		assert.True(t, after.Before(before.Add(time.Minute)), "the TTL of another writer's key changed")
+		got, err := store.Get(ctx, "lease")
+		require.NoError(t, err)
+		assert.Equal(t, []byte("theirs"), got)
+	})
+}
+
+func TestKVExpireIfEqualOfNoKey(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, store kv.KV) {
+		ctx := context.Background()
+		renewed, err := store.ExpireIfEqual(ctx, "none", []byte("mine"), time.Hour)
+		require.NoError(t, err)
+		assert.False(t, renewed)
+		_, err = store.Get(ctx, "none")
+		assert.ErrorIs(t, err, kv.ErrNotFound, "ExpireIfEqual made a key")
+	})
+}
+
 // TestKVAnExpiredKeyRemovalKeepsANewValue reads a key that expired while
 // another goroutine sets it again and reads it back. Removing the expired
 // value must never remove the new one.

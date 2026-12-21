@@ -115,6 +115,12 @@ func (k stoppingKV) DeleteIfEqual(ctx context.Context, key string, value []byte)
 	return k.kv.DeleteIfEqual(ctx, key, value) //nolint:wrapcheck
 }
 
+func (k stoppingKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	ctx, done := k.join(ctx)
+	defer done()
+	return k.kv.ExpireIfEqual(ctx, key, value, ttl) //nolint:wrapcheck
+}
+
 func (k stoppingKV) Update(ctx context.Context, key string, ttl time.Duration, fn func(old []byte) ([]byte, error)) error {
 	ctx, done := k.join(ctx)
 	defer done()

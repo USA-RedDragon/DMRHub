@@ -321,6 +321,27 @@ func (kv inMemoryKV) DeleteIfEqual(_ context.Context, key string, value []byte) 
 	return deleted, nil
 }
 
+func (kv inMemoryKV) ExpireIfEqual(_ context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	start := time.Now()
+	defer func() {
+		kv.metrics.RecordKVOperation("expireifequal", kvStatusSuccess, time.Since(start).Seconds())
+	}()
+
+	renewed := false
+	kv.kv.Compute(key, func(oldValue kvValue, loaded bool) (kvValue, xsync.ComputeOp) {
+		if !loaded || (!oldValue.ttl.IsZero() && oldValue.ttl.Before(kv.clock.Now())) || !bytes.Equal(oldValue.value, value) {
+			return oldValue, xsync.CancelOp
+		}
+		renewed = true
+		if ttl <= 0 {
+			return kvValue{}, xsync.DeleteOp
+		}
+		oldValue.ttl = kv.clock.Now().Add(ttl)
+		return oldValue, xsync.UpdateOp
+	})
+	return renewed, nil
+}
+
 func (kv inMemoryKV) Update(ctx context.Context, key string, ttl time.Duration, fn func(old []byte) ([]byte, error)) error {
 	if _, ok := ctx.Deadline(); !ok {
 		return fmt.Errorf("memory update %s: %w", key, ErrNoDeadline)

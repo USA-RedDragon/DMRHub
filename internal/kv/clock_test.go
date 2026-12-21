@@ -105,4 +105,7 @@ func TestTheInMemoryStoreTimesListsAndUpdatesOnItsClock(t *testing.T) {
 	deleted, err := store.DeleteIfEqual(ctx, "owned", []byte("me"))
 	require.NoError(t, err)
 	assert.False(t, deleted, "DeleteIfEqual deletes no expired value")
+	renewed, err := store.ExpireIfEqual(ctx, "owned", []byte("me"), time.Minute)
+	require.NoError(t, err)
+	assert.False(t, renewed, "ExpireIfEqual renews no expired value")
 }

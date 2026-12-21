@@ -67,6 +67,10 @@ type KV interface {
 	// DeleteIfEqual deletes key only if its value equals value, in one
 	// step, and reports whether it deleted it.
 	DeleteIfEqual(ctx context.Context, key string, value []byte) (bool, error)
+	// ExpireIfEqual sets the TTL of key to ttl only if its value equals
+	// value, in one step, and reports whether it did. A key that does not
+	// exist, has expired or holds another value is false and unchanged.
+	ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error)
 	// Update sets key to the value that fn returns for its current value,
 	// nil for a key that does not exist or has expired, and sets its TTL
 	// to ttl, in one step. fn must be pure: on Redis it runs again each

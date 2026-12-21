@@ -203,6 +203,10 @@ func (kv callerBoundKV) DeleteIfEqual(ctx context.Context, key string, value []b
 	return untilDone(ctx, func() (bool, error) { return kv.redisKV.DeleteIfEqual(ctx, key, value) })
 }
 
+func (kv callerBoundKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	return untilDone(ctx, func() (bool, error) { return kv.redisKV.ExpireIfEqual(ctx, key, value, ttl) })
+}
+
 func (kv *redisKV) Has(ctx context.Context, key string) (bool, error) {
 	result, err := kv.client.Exists(ctx, key).Result()
 	if err != nil {
@@ -389,6 +393,16 @@ func (kv *redisKV) DeleteIfEqual(ctx context.Context, key string, value []byte) 
 	n, err := redis.NewScript(deleteIfEqualScript).Run(ctx, kv.client, []string{key}, value).Int()
 	if err != nil {
 		return false, fmt.Errorf("redis deleteifequal %s: %w", key, err)
+	}
+	return n == 1, nil
+}
+
+const expireIfEqualScript = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("PEXPIRE", KEYS[1], ARGV[2]) end return 0`
+
+func (kv *redisKV) ExpireIfEqual(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
+	n, err := redis.NewScript(expireIfEqualScript).Run(ctx, kv.client, []string{key}, value, ttl.Milliseconds()).Int()
+	if err != nil {
+		return false, fmt.Errorf("redis expireifequal %s: %w", key, err)
 	}
 	return n == 1, nil
 }

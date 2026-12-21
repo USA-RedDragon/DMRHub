@@ -76,7 +76,8 @@ func TestANewDocumentEndsTheRequestsOfTheOldOne(t *testing.T) {
 
 // TestACallThatChromiumNeverAnswersFails sends a command to a page that
 // never answers. The call must fail with an error that names the command,
-// so that the run stops instead of hanging.
+// so that the run stops instead of hanging. The limit ends before the
+// command is even written, as on a starved runner.
 func TestACallThatChromiumNeverAnswersFails(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +96,7 @@ func TestACallThatChromiumNeverAnswersFails(t *testing.T) {
 	conn, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.CloseNow() })
-	b := &browser{conn: conn, waiting: map[int]chan cdpReply{}, pending: map[string]request{}, replyLimit: time.Millisecond}
+	b := &browser{conn: conn, waiting: map[int]chan cdpReply{}, pending: map[string]request{}, replyLimit: time.Nanosecond}
 	_, err = b.call(t.Context(), "Runtime.evaluate", map[string]any{"expression": "1"})
 	require.ErrorIs(t, err, errTimeout)
 	assert.Contains(t, err.Error(), "Runtime.evaluate: Chromium did not answer")

@@ -445,6 +445,9 @@ func (b *browser) call(ctx context.Context, method string, params any) (json.Raw
 	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	if err := conn.Write(cctx, websocket.MessageText, data); err != nil {
+		if ctx.Err() == nil && cctx.Err() != nil {
+			return nil, noAnswer(method, limit)
+		}
 		return nil, fmt.Errorf("%s: %w", method, err)
 	}
 	select {
@@ -457,8 +460,12 @@ func (b *browser) call(ctx context.Context, method string, params any) (json.Raw
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%s: %w", method, ctx.Err())
 		}
-		return nil, fmt.Errorf("%s: Chromium did not answer in %s: %w", method, limit, errTimeout)
+		return nil, noAnswer(method, limit)
 	}
+}
+
+func noAnswer(method string, limit time.Duration) error {
+	return fmt.Errorf("%s: Chromium did not answer in %s: %w", method, limit, errTimeout)
 }
 
 func (b *browser) navigate(ctx context.Context, url string) error {

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/ipv4"
 )
 
 // UDPFront is a UDP load balancer in front of the replicas of a test, as
@@ -43,7 +44,10 @@ import (
 // writes the packet in one callback of its event loop. The front tells the
 // two apart by the times that the kernel stamps, so no packet that the old
 // backend sent after the new backend got the moving packet reaches the
-// client, however late the machine runs the front. When a backend is
+// client, however late the machine runs the front. Where the kernel does
+// not stamp what a socket sends, as under QEMU user emulation, the front
+// ends what the old session passes on with a marker that it sends in the
+// same sendmmsg call as the moving packet, right before it. When a backend is
 // removed, its sessions end, and the next packet of each client opens a
 // new one. Once a session ends, nothing more of it reaches the client.
 type UDPFront struct {
@@ -84,6 +88,11 @@ type frontSession struct {
 	// the new backend, or zero when it did not tell, once cutSet closes.
 	cut    time.Time
 	cutSet chan struct{}
+	// txStamps is whether the kernel stamps when the socket of the session
+	// sends, and markFrom the address that the marker of a session that
+	// moves comes from when it does not.
+	txStamps bool
+	markFrom string
 	// reads gets a value for each packet that the session read from its
 	// socket, before it decides whether to pass the packet on.
 	reads chan struct{}
@@ -270,10 +279,11 @@ func (f *UDPFront) serve() {
 			continue
 		}
 		s, old := f.sessionFor(client)
+		marked := false
 		if s != nil {
-			f.forward(s, old, buf[:n])
+			marked = f.forward(s, old, buf[:n])
 		}
-		if old != nil {
+		if old != nil && !marked {
 			f.endMove(old)
 		}
 	}
@@ -301,18 +311,17 @@ func (f *UDPFront) sessionFor(client *net.UDPAddr) (*frontSession, *frontSession
 		return nil, nil
 	}
 	stampRx(up)
-	if ok {
-		stampTx(up)
-	}
+	txStamps := ok && stampTx(up)
 	var old *frontSession
 	var after <-chan struct{}
 	if ok {
 		f.moves++
 		s.backend.sessions--
 		f.move(client.String(), s)
+		s.markFrom = up.LocalAddr().String()
 		old, after = s, s.done
 	}
-	s = &frontSession{client: client, up: up, backend: b, done: make(chan struct{}), reads: make(chan struct{}, 64), after: after}
+	s = &frontSession{client: client, up: up, backend: b, done: make(chan struct{}), reads: make(chan struct{}, 64), after: after, txStamps: txStamps}
 	b.sessions++
 	f.sessions[client.String()] = s
 	f.wg.Add(1)
@@ -321,19 +330,45 @@ func (f *UDPFront) sessionFor(client *net.UDPAddr) (*frontSession, *frontSession
 }
 
 // forward passes b on in the session s. When b moved the client from the
-// session old, it records when the kernel sent b as the cut of old.
-func (f *UDPFront) forward(s, old *frontSession, b []byte) {
+// session old, it records when the kernel sent b as the cut of old, or,
+// when the kernel does not tell, sends old its marker right before b and
+// reports true.
+func (f *UDPFront) forward(s, old *frontSession, b []byte) bool {
 	if old == nil {
 		_, _ = s.up.WriteToUDP(b, s.backend.addr)
-		return
+		return false
 	}
-	at, ok := sentAt(s.up, b, s.backend.addr)
+	var at time.Time
+	ok, marked := false, false
+	if s.txStamps {
+		at, ok = sentAt(s.up, b, s.backend.addr)
+	} else {
+		marked = markThenSend(s, old, b)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ok {
 		old.cut = at
 	}
 	close(old.cutSet)
+	return marked
+}
+
+// markThenSend sends old, which s replaced, its marker and then b to the
+// backend of s in one sendmmsg call, and reports whether the marker went.
+func markThenSend(s, old *frontSession, b []byte) bool {
+	msgs := []ipv4.Message{
+		{Buffers: [][]byte{{0}}, Addr: old.up.LocalAddr()},
+		{Buffers: [][]byte{b}, Addr: s.backend.addr},
+	}
+	n, err := ipv4.NewPacketConn(s.up).WriteBatch(msgs, 0)
+	if err != nil {
+		n = 0
+	}
+	if n < len(msgs) {
+		_, _ = s.up.WriteToUDP(b, s.backend.addr)
+	}
+	return n > 0
 }
 
 // passes reports whether s passes on a packet that came at the time at,
@@ -404,7 +439,7 @@ func (f *UDPFront) handle(s *frontSession, p frontPacket) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch p.from.String() {
-	case f.marker.LocalAddr().String():
+	case f.marker.LocalAddr().String(), s.markFrom:
 		delete(f.moving, s)
 		_ = s.up.Close()
 	case s.backend.addr.String():

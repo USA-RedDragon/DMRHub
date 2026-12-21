@@ -44,11 +44,27 @@ func KeepFor(e *Engine, d time.Duration) {
 	e.keep = d
 }
 
-// Waiting reports whether the meter of i saw it wait in poll_oneoff.
-func Waiting(i *Instance) bool {
-	i.meter.mu.Lock()
-	defer i.meter.mu.Unlock()
-	return i.meter.waiting
+// AwaitWaiting waits until the meter of i sees it wait in poll_oneoff, and
+// reports false when the plugin ends first.
+func AwaitWaiting(i *Instance) bool {
+	m := i.meter
+	go func() {
+		<-i.done
+		m.mu.Lock()
+		m.waits.Broadcast()
+		m.mu.Unlock()
+	}()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for !m.waiting {
+		select {
+		case <-i.done:
+			return false
+		default:
+		}
+		m.waits.Wait()
+	}
+	return true
 }
 
 // GuestCPU returns the CPU time that the thread of the plugin of i used,

@@ -99,6 +99,7 @@ func TestTheMeterOfEachPluginSeesItWait(t *testing.T) {
 		b, err := e.Start(context.Background(), "b", module, nil)
 		require.NoError(t, err)
 		t.Cleanup(b.Stop)
-		require.Eventually(t, func() bool { return wasm.Waiting(a) && wasm.Waiting(b) }, 5*time.Second, 10*time.Millisecond)
+		require.True(t, wasm.AwaitWaiting(a), "a waits in poll_oneoff")
+		require.True(t, wasm.AwaitWaiting(b), "b waits in poll_oneoff")
 	})
 }

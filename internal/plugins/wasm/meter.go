@@ -43,12 +43,15 @@ type meter struct {
 	since   time.Time
 	busy    time.Duration
 	window  time.Time
+	waits   *sync.Cond
 }
 
 func newMeter(c clock.Clock) *meter {
 	c = clock.Or(c)
 	now := c.Now()
-	return &meter{clock: c, since: now, window: now}
+	m := &meter{clock: c, since: now, window: now}
+	m.waits = sync.NewCond(&m.mu)
+	return m
 }
 
 // start starts measuring at now, when the host takes the hello of the
@@ -116,6 +119,7 @@ func (m *meter) Before(context.Context, api.Module, api.FunctionDefinition, []ui
 		m.busy += now.Sub(m.since)
 	}
 	m.waiting, m.since = true, now
+	m.waits.Broadcast()
 }
 
 // After notes that the plugin runs again.

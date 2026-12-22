@@ -70,7 +70,10 @@ type Server struct {
 	hub          *hub.Hub
 	Version      string
 	Commit       string
-	incomingChan chan models.RawDMRPacket
+	incomingChan chan ingress
+	mark         *ingressMarker
+	marks        *xsync.Map[uint64, chan struct{}]
+	markSeq      atomic.Uint64
 	outgoingChan chan outgoing
 	hubHandle    *hub.ServerHandle
 	stopClaims   func()
@@ -166,16 +169,23 @@ func MakeServer(config *config.Config, hub *hub.Hub, db *gorm.DB, pubsub pubsub.
 	}
 
 	stamped := servers.StampArrivals(server)
+	mark, err := listenMarker(socketAddr)
+	if err != nil {
+		_ = server.Close()
+		return Server{}, fmt.Errorf("%w: %w", ErrOpenSocket, err)
+	}
 
 	var wt *webTransport
 	if c := config.DMR.MMDVM.WebTransport; c.Enabled {
 		certs, err := wtcert.Shared(config.GetDerivedSecret(), c.CertFile, c.KeyFile)
 		if err != nil {
 			_ = server.Close()
+			_ = mark.conn.Close()
 			return Server{}, fmt.Errorf("WebTransport certificate: %w", err)
 		}
 		if wt, err = listenWebTransport(config.DMR.MMDVM.Bind, c.Port, certs, config.GetDerivedSecret(), c.AllowedOrigins, pubsub, kv); err != nil {
 			_ = server.Close()
+			_ = mark.conn.Close()
 			return Server{}, err
 		}
 	}
@@ -195,7 +205,9 @@ func MakeServer(config *config.Config, hub *hub.Hub, db *gorm.DB, pubsub pubsub.
 		hub:           hub,
 		Version:       version,
 		Commit:        commit,
-		incomingChan:  make(chan models.RawDMRPacket, channelBufferSize),
+		incomingChan:  make(chan ingress, channelBufferSize),
+		mark:          mark,
+		marks:         xsync.NewMap[uint64, chan struct{}](),
 		outgoingChan:  make(chan outgoing, channelBufferSize),
 		connected:     xsync.NewMap[uint, endpoint](),
 		transports:    xsync.NewMap[string, transport](),
@@ -256,6 +268,9 @@ func (s *Server) Stop(ctx context.Context) error {
 		if err := s.Server.Close(); err != nil {
 			slog.Error("Error closing MMDVM UDP socket", "error", err)
 		}
+		if s.mark != nil {
+			_ = s.mark.conn.Close()
+		}
 		if s.wt != nil {
 			s.wt.unregister(ctx)
 			if err := s.wt.Close(); err != nil {
@@ -292,7 +307,11 @@ func (s *Server) listen(ctx context.Context) {
 		case <-ticker.C():
 			s.tick(ctx)
 		case packet := <-s.incomingChan:
-			s.handleFrom(ctx, endpointOf(packet), packet.Data, packet.ReceivedAt)
+			if packet.barrier != nil {
+				close(packet.barrier)
+				continue
+			}
+			s.handleFrom(ctx, endpointOf(packet.RawDMRPacket), packet.Data, packet.ReceivedAt)
 		}
 	}
 }
@@ -395,6 +414,18 @@ func (s *Server) serve(name string, t transport, buf []byte) {
 			slog.Error("Error reading from MMDVM transport, swallowing error", "transport", name, "error", err)
 			continue
 		}
+		if name == udpTransport {
+			if barrier, ok := s.marker(remote, buf[:length]); ok {
+				if barrier != nil {
+					select {
+					case s.incomingChan <- ingress{barrier: barrier}:
+					case <-s.done:
+						return
+					}
+				}
+				continue
+			}
+		}
 		if name == udpTransport && !s.allows(remote) {
 			s.refuse(t, remote, buf[:length])
 			continue
@@ -413,7 +444,7 @@ func (s *Server) serve(name string, t transport, buf []byte) {
 		packet := rawPacketFrom(endpoint{transport: name, addr: remote}, data)
 		packet.ReceivedAt = at
 		select {
-		case s.incomingChan <- packet:
+		case s.incomingChan <- ingress{RawDMRPacket: packet}:
 		case <-s.done:
 			return
 		}

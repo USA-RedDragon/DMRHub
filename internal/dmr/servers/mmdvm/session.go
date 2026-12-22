@@ -1186,6 +1186,7 @@ func (s *Server) dropMoved(id uint, since time.Time) {
 	if !ok {
 		return
 	}
+	s.settleIngress()
 	s.hub.StopFor(models.RepeaterTypeMMDVM, id)
 	h := s.report(id, since, ruleFor(l.ep))
 	s.endMoved(uint32(id), l)

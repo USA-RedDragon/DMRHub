@@ -100,7 +100,7 @@ func TestSendPacketAfterStop(t *testing.T) {
 func fillIngress(s *Server) {
 	for {
 		select {
-		case s.incomingChan <- models.RawDMRPacket{}:
+		case s.incomingChan <- ingress{}:
 		default:
 			return
 		}

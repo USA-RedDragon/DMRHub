@@ -117,6 +117,54 @@ func TestUDPFrontPassesOnWhatAMovedSessionReceived(t *testing.T) {
 	assert.Equal(t, 1, f.Moves())
 }
 
+// TestUDPFrontDropsWhatComesAfterTheMarker moves the session of a client
+// where the kernel does not stamp what the front sends, so the front ends
+// the old session with a marker, and has the old backend send a packet
+// that the front reads after the marker but before it handled either, as
+// when the front is slow under load. The client never gets that packet.
+func TestUDPFrontDropsWhatComesAfterTheMarker(t *testing.T) {
+	t.Parallel()
+	f := NewUDPFront(t)
+	oldBackend, newBackend, client := listenLoopback(t), listenLoopback(t), listenLoopback(t)
+	f.Add(t, oldBackend.LocalAddr().String())
+	front, err := net.ResolveUDPAddr("udp", f.Addr())
+	require.NoError(t, err)
+
+	_, err = client.WriteToUDP([]byte("hello"), front)
+	require.NoError(t, err)
+	_, oldUp := readUDP(t, oldBackend)
+	f.Add(t, newBackend.LocalAddr().String())
+	f.Drain(oldBackend.LocalAddr().String())
+
+	clientAddr, ok := client.LocalAddr().(*net.UDPAddr)
+	require.True(t, ok)
+	moved, old := f.sessionFor(clientAddr)
+	require.NotNil(t, moved)
+	require.NotNil(t, old)
+	f.mu.Lock()
+	moved.txStamps = false
+	_, err = oldBackend.WriteToUDP([]byte("before"), oldUp)
+	require.NoError(t, err)
+	waitRead(t, old, 1)
+	require.True(t, markThenSend(moved, old, []byte("move")))
+	waitRead(t, old, 1)
+	_, err = oldBackend.WriteToUDP([]byte("after"), oldUp)
+	require.NoError(t, err)
+	waitRead(t, old, 1)
+	close(old.cutSet)
+	f.mu.Unlock()
+
+	_, newUp := readUDP(t, newBackend)
+	_, err = newBackend.WriteToUDP([]byte("new"), newUp)
+	require.NoError(t, err)
+	got := make([]string, 0, 2)
+	for range 2 {
+		p, _ := readUDP(t, client)
+		got = append(got, p)
+	}
+	assert.Equal(t, []string{"before", "new"}, got)
+}
+
 // TestUDPFrontDropsWhatTheOldBackendSentAfterTheMove moves the session of a
 // client and has the old backend send a packet after the new backend got
 // the packet that moved the client, but before the front ends the old

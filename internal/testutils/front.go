@@ -79,11 +79,13 @@ type frontSession struct {
 	up      *net.UDPConn
 	backend *frontBackend
 	// moved is whether the session moved and passes on what it received
-	// before; done closes once it passed it on or ended; after is the done
-	// of the session that it replaced.
-	moved bool
-	done  chan struct{}
-	after <-chan struct{}
+	// before; marked is whether it got its marker, after which it passes
+	// on nothing; done closes once it passed it on or ended; after is the
+	// done of the session that it replaced.
+	moved  bool
+	marked bool
+	done   chan struct{}
+	after  <-chan struct{}
 	// cut is when the kernel sent the packet that moved the session on to
 	// the new backend, or zero when it did not tell, once cutSet closes.
 	cut    time.Time
@@ -378,7 +380,7 @@ func (f *UDPFront) passes(s *frontSession, at time.Time, stamped bool) bool {
 	if f.sessions[s.client.String()] == s {
 		return true
 	}
-	if !s.moved {
+	if !s.moved || s.marked {
 		return false
 	}
 	f.mu.Unlock()
@@ -440,6 +442,7 @@ func (f *UDPFront) handle(s *frontSession, p frontPacket) {
 	defer f.mu.Unlock()
 	switch p.from.String() {
 	case f.marker.LocalAddr().String(), s.markFrom:
+		s.marked = true
 		delete(f.moving, s)
 		_ = s.up.Close()
 	case s.backend.addr.String():

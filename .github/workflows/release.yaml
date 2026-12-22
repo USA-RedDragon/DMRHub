@@ -15,7 +15,7 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: USA-RedDragon/reusable-actions/.github/workflows/goreleaser.yaml@fef388433a53bf1b66ba5f578496e5acd431bac5 # v2.0.42
+    uses: USA-RedDragon/reusable-actions/.github/workflows/goreleaser.yaml@9577093d048b6c620b7b8bc2b40813f422af63f8 # v2.0.43
     with:
       setup-node: true
       run-before: ./hack/install-tinygo.sh

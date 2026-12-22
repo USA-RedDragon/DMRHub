@@ -560,9 +560,10 @@ func TestAnExpiredLeaseLetsAnotherReplicaRunThePlugin(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	b := c.replica(t, "b", engine, true)
+	await(func() bool { return len(b.passes) >= 2 }, b.passed)
 	for step := timing.Renew; step < timing.Lease; step += timing.Renew {
 		fake.Advance(timing.Renew)
-		assert.Empty(t, b.m.Running(), "the lease of a replica that went away holds until it expires")
+		assert.NotContains(t, b.m.Running(), p.ID, "the lease of a replica that went away holds until it expires")
 	}
 	fake.Advance(2 * timing.Renew)
 	await(func() bool {

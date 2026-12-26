@@ -13,4 +13,4 @@ jobs:
       contents: read
       packages: read
       security-events: write
-    uses: USA-RedDragon/reusable-actions/.github/workflows/grype.yaml@9577093d048b6c620b7b8bc2b40813f422af63f8 # v2.0.43
+    uses: USA-RedDragon/reusable-actions/.github/workflows/grype.yaml@194fb4a7e0de774f70035934b3bd1a9c222df4ad # v2.0.44

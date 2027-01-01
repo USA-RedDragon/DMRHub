@@ -11,11 +11,11 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/containerd/errdefs v1.0.0
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
-	github.com/emersion/go-smtp v0.26.0
-	github.com/gin-contrib/cors v1.7.12
-	github.com/gin-contrib/pprof v1.5.9
-	github.com/gin-contrib/sessions v1.1.6
-	github.com/gin-gonic/gin v1.12.0
+	github.com/emersion/go-smtp v0.26.1
+	github.com/gin-contrib/cors v1.7.13
+	github.com/gin-contrib/pprof v1.5.10
+	github.com/gin-contrib/sessions v1.1.7
+	github.com/gin-gonic/gin v1.13.0
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/go-co-op/gocron/v2 v2.23.2
@@ -24,7 +24,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/gorilla/securecookie v1.1.2
 	github.com/gorilla/sessions v1.4.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/klauspost/compress v1.21.0
 	github.com/lmittmann/tint v1.2.1
 	github.com/mavjs/goPwned v0.0.2
@@ -35,7 +35,7 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/puzpuzpuz/xsync/v4 v4.5.2
+	github.com/puzpuzpuz/xsync/v4 v4.6.0
 	github.com/quic-go/quic-go v0.67.0
 	github.com/quic-go/webtransport-go v0.14.0
 	github.com/redis/go-redis/extra/redisotel/v9 v9.24.1
@@ -59,14 +59,14 @@ require (
 	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
-	gorm.io/driver/mysql v1.6.0
+	gorm.io/driver/mysql v1.6.1
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 	rsc.io/qr v0.2.0
 )
 
 require (
-	filippo.io/edwards25519 v1.1.0 // indirect
+	filippo.io/edwards25519 v1.1.1 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bytedance/gopkg v0.1.4 // indirect
@@ -99,7 +99,7 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
